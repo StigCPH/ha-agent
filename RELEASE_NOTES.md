@@ -1,3 +1,12 @@
+# v0.9.1
+
+- The greeting is given your own instructions directly, so they are followed
+  from the first words.
+- Live volume: the voice keeps playing while the phone's audio engine starts,
+  then switches to the amplified path; the card shows "lyd ×2.0" when amplified.
+- A dropped connection ends the conversation (closed channel, lost network, or
+  leaving the page), and one tap on a dead conversation starts a new one.
+
 # v0.9.0
 
 - **Live instructions** text (up to 255 characters): your own instructions for

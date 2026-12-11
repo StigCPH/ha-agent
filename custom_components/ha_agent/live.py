@@ -49,8 +49,9 @@ ALIAS_TOOL = {
         "alias": {"type": "string", "description": "The new name to add"},
     }, "required": ["name", "alias"]},
 }
-GREETING = ("Samtalen er lige startet. Hils kort på brugeren, og følg brugerens egne instrukser for "
-            "starten af en samtale, hvis der er nogen.")
+GREETING = "Samtalen er lige startet. Sig det første, kort og naturligt."
+GREETING_WITH_OWN = ("Samtalen er lige startet. Sig det første nu, kort, og følg præcist brugerens egne "
+                     "instrukser for, hvordan du starter:\n{own}")
 
 def find_exposed(hass, name):
     """Exposed entities whose name or alias matches name, case-insensitively."""
@@ -168,7 +169,8 @@ async def ws_session(hass, connection, msg):
         "client_secret": data["value"], "expires_at": data.get("expires_at"),
         "calls_url": base + "/openai/v1/realtime/calls", "deployment": deployment,
         # A response's own instructions replace the session's, so the greeting carries both.
-        "greeting": instructions + "\n\n" + GREETING if _greets(runtime) else None,
+        "greeting": (instructions + "\n\n" + (GREETING_WITH_OWN.format(own=own) if own else GREETING))
+                    if _greets(runtime) else None,
     })
 
 @websocket_api.websocket_command({

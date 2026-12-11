@@ -54,9 +54,16 @@ class JarvisCard extends HTMLElement {
 
   connectedCallback() {
     if (this.shadowRoot && !this._frame) this._frame = requestAnimationFrame((t) => this._tick(t));
+    if (!this._onHidden) {
+      // A phone that locks or leaves the page drops the connection; end the conversation cleanly.
+      this._onHidden = () => document.hidden && this._stopLive("Live stoppede, da siden blev forladt");
+      document.addEventListener("visibilitychange", this._onHidden);
+    }
   }
 
   disconnectedCallback() {
+    document.removeEventListener("visibilitychange", this._onHidden);
+    this._onHidden = null;
     cancelAnimationFrame(this._frame);
     this._frame = null;
     this._stopLive();
@@ -159,7 +166,11 @@ class JarvisCard extends HTMLElement {
 
   async _tap() {
     this._ripples.push({ born: performance.now() });
-    if (this._live) return this._stopLive();
+    if (this._live) {
+      const dead = this._live.channel && this._live.channel.readyState !== "open" && this._live.mood !== "thinking";
+      this._stopLive();
+      if (!dead) return;
+    }
     const mode = this.config.mode || "auto";
     if (!this.config.tap_action && mode !== "assist") {
       this._unlockAudio();
@@ -204,12 +215,19 @@ class JarvisCard extends HTMLElement {
       live.audio.srcObject = stream;
       live.audio.play().catch((error) => this._flash(`Lyden blev blokeret: ${error.message}`));
       const context = this._audioContext;
-      if (context && context.state === "running") {
+      if (context) {
         // Louder than the device alone: the voice goes through a gain set by the Live volume number.
+        // The plain element stays audible until the audio context really runs.
         live.gain = context.createGain();
         context.createMediaStreamSource(stream).connect(live.gain).connect(context.destination);
-        live.audio.muted = true;
         this._applyVolume();
+        const route = () => {
+          live.boosted = context.state === "running";
+          live.audio.muted = live.boosted;
+        };
+        route();
+        context.onstatechange = () => this._live === live && route();
+        context.resume().then(route).catch(() => {});
       }
       live.outLevel = this._meter(stream);
     };
@@ -221,6 +239,10 @@ class JarvisCard extends HTMLElement {
     live.inLevel = this._meter(live.mic);
     live.channel = pc.createDataChannel("oai-events");
     live.channel.onmessage = (message) => this._onLiveEvent(live, JSON.parse(message.data));
+    live.channel.onclose = () => this._live === live && this._stopLive("Forbindelsen blev afbrudt");
+    pc.oniceconnectionstatechange = () => {
+      if (["failed", "disconnected", "closed"].includes(pc.iceConnectionState) && this._live === live) this._stopLive("Forbindelsen blev afbrudt");
+    };
     live.channel.onopen = () => {
       Object.assign(live, { mood: "listening", status: "Lytter" });
       if (session.greeting) this._send(live, { type: "response.create", response: { instructions: session.greeting } });
@@ -379,7 +401,8 @@ class JarvisCard extends HTMLElement {
     }
     const speaker = attrs.speaker || this._hass.states[this.config.speaker]?.state;
     const notice = this._notice && this._notice.until > Date.now() ? this._notice.text : "";
-    this._el(".where").textContent = notice || (live ? "Tryk på kuglen for at stoppe" : speaker && speaker !== "Telefon" ? `🔊 ${speaker}` : "");
+    const sound = live && live.gain ? (live.boosted ? ` · lyd ×${live.gain.gain.value.toFixed(1)}` : " · lyd ikke forstærket") : "";
+    this._el(".where").textContent = notice || (live ? `Tryk på kuglen for at stoppe${sound}` : speaker && speaker !== "Telefon" ? `🔊 ${speaker}` : "");
     this._el(".bottom").style.opacity = showAnswer || notice ? 1 : 0;
     this._el(".hint").style.opacity = showAnswer || this.config.tap_action?.action === "none" ? 0 : 0.35;
   }
