@@ -28,6 +28,7 @@ class JarvisCard extends HTMLElement {
     this.config = {
       entity: "sensor.ha_conversation",
       speaker: "select.ha_reply_speaker",
+      volume: "number.ha_live_volume",
       name: "JARVIS",
       ...config,
     };
@@ -198,9 +199,19 @@ class JarvisCard extends HTMLElement {
     const pc = (live.pc = new RTCPeerConnection());
     live.audio = this._speaker;
     pc.ontrack = (event) => {
-      live.audio.srcObject = event.streams[0];
+      const stream = event.streams[0];
+      // Chrome only delivers a remote WebRTC stream to Web Audio while a media element plays it.
+      live.audio.srcObject = stream;
       live.audio.play().catch((error) => this._flash(`Lyden blev blokeret: ${error.message}`));
-      live.outLevel = this._meter(event.streams[0]);
+      const context = this._audioContext;
+      if (context && context.state === "running") {
+        // Louder than the device alone: the voice goes through a gain set by the Live volume number.
+        live.gain = context.createGain();
+        context.createMediaStreamSource(stream).connect(live.gain).connect(context.destination);
+        live.audio.muted = true;
+        this._applyVolume();
+      }
+      live.outLevel = this._meter(stream);
     };
     live.mic = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
@@ -228,6 +239,12 @@ class JarvisCard extends HTMLElement {
     }, 5000);
   }
 
+  _applyVolume() {
+    const gain = this._live?.gain;
+    const value = Number(this._hass.states[this.config.volume]?.state);
+    if (gain) gain.gain.value = Number.isFinite(value) ? value / 100 : 2;
+  }
+
   _stopLive(notice) {
     const live = this._live;
     if (!live) return;
@@ -236,7 +253,8 @@ class JarvisCard extends HTMLElement {
     live.mic?.getTracks().forEach((track) => track.stop());
     live.channel?.close();
     live.pc?.close();
-    if (live.audio) live.audio.srcObject = null;
+    if (live.audio) Object.assign(live.audio, { srcObject: null, muted: false });
+    live.gain?.disconnect();
     if (live.question || live.answer) this._report("idle", live.question, live.answer);
     if (notice) this._flash(notice);
     this._render();
@@ -336,6 +354,7 @@ class JarvisCard extends HTMLElement {
   }
 
   _render() {
+    this._applyVolume();
     const conversation = this._hass.states[this.config.entity];
     const live = this._live;
     const attrs = live ? { question: live.question, answer: live.answer } : conversation ? conversation.attributes : {};

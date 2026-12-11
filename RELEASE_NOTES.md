@@ -1,3 +1,9 @@
+# v0.8.2
+
+New **Live volume** number (50–400 %, default 200 %): Jarvis live's voice is
+amplified in the card, so it can be louder than the phone alone. Changes apply
+during a conversation. **Reply volume** still only sets Sonos replies.
+
 # v0.8.1
 
 - Jarvis live is heard on phones: the speaker starts inside the tap, as Android
