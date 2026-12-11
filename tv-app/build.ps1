@@ -43,7 +43,11 @@ if ($Tv) {
     & $sdb connect $Tv | Out-Host
     $serial = "${Tv}:26101"
     if (-not (& $sdb devices | Select-String ([regex]::Escape($serial)))) { throw "The TV did not connect. Is developer mode on, with this PC's IP?" }
-    & $tz install -p $signed -e $serial
-    if ($LASTEXITCODE) { throw "Install failed" }
+    # tz install first uninstalls the old app, which this TV refuses; installing over it works.
+    $remote = "/home/owner/share/tmp/sdk_tools/tmp/Jarvis.wgt"
+    & $sdb -s $serial push $signed $remote | Out-Host
+    $result = & $sdb -s $serial shell 0 vd_appinstall JarvisTV01 $remote 2>&1
+    $result | Select-Object -Last 2 | Out-Host
+    if (-not ($result -match "cmd_ret:0")) { throw "Install failed" }
     Write-Host "Installed. Start it from Apps on the TV, or from Home Assistant (app id JarvisTV01.Jarvis)."
 }

@@ -116,6 +116,7 @@ class JarvisCard extends HTMLElement {
           font-size: 1.1vw; font-size: clamp(11px, 1.1vw, 18px); letter-spacing: 0.2em; opacity: 0.35; transition: opacity 1.2s; }
         .footer { position: absolute; left: 3%; bottom: 2%; display: flex; align-items: center; gap: 0.8em;
           font-size: 0.9vw; font-size: clamp(10px, 0.9vw, 14px); opacity: 0.3; letter-spacing: 0.1em; }
+        ha-card.tv .footer { top: 4%; bottom: auto; left: auto; right: 4%; margin-top: 2.6em; opacity: 0.45; }
         .reload { background: none; border: 1px solid currentColor; color: inherit; border-radius: 50%;
           width: 2.2em; height: 2.2em; font-size: inherit; cursor: pointer; padding: 0; }
         .where { margin-top: 0.7em; font-size: 1.1vw; font-size: clamp(11px, 1.1vw, 18px); opacity: 0.45; letter-spacing: 0.15em; }
@@ -131,6 +132,7 @@ class JarvisCard extends HTMLElement {
       </ha-card>`;
     this._el = (selector) => root.querySelector(selector);
     if (this.config.full_height !== false) this._el("ha-card").classList.add("full");
+    if (this.config.tv) this._el("ha-card").classList.add("tv");
     this._canvas = this._el("canvas");
     this._ctx = this._canvas.getContext("2d");
     // Old TV browsers (Tizen 5) have no ResizeObserver: fall back to window resizes and a slow check.
