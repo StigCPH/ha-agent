@@ -23,6 +23,17 @@ const VERSION = (() => {
 })();
 const LIVE_IDLE_SECONDS = 90;
 
+// Wait until a peer connection has found its addresses (no trickle; same home network).
+function iceGathered(pc) {
+  return new Promise((resolve) => {
+    if (pc.iceGatheringState === "complete") return resolve();
+    const timer = setTimeout(resolve, 3000);
+    pc.addEventListener("icegatheringstatechange", () => {
+      if (pc.iceGatheringState === "complete") { clearTimeout(timer); resolve(); }
+    });
+  });
+}
+
 class JarvisCard extends HTMLElement {
   setConfig(config) {
     this.config = Object.assign({
@@ -93,7 +104,11 @@ class JarvisCard extends HTMLElement {
         .question { font-size: 1.4vw; font-size: clamp(13px, 1.4vw, 24px); opacity: 0.55; margin-bottom: 0.6em; }
         .answer { font-size: 2.2vw; font-size: clamp(16px, 2.2vw, 38px); font-weight: 300; line-height: 1.35;
           max-height: 6.8em; overflow-y: auto; scrollbar-width: none; text-shadow: 0 0 18px rgba(56, 189, 248, 0.35); }
-        canvas { cursor: pointer; }
+        canvas { cursor: pointer; touch-action: none; -webkit-user-select: none; user-select: none;
+          -webkit-touch-callout: none; }
+        .end { position: absolute; right: 4%; bottom: 3%; display: none; background: none; color: inherit;
+          border: 1px solid rgba(230, 246, 255, 0.5); border-radius: 2em; padding: 0.5em 1.4em;
+          font-size: 14px; letter-spacing: 0.15em; cursor: pointer; opacity: 0.8; }
         .hint { position: absolute; left: 0; right: 0; bottom: 6%; text-align: center; pointer-events: none;
           font-size: 1.1vw; font-size: clamp(11px, 1.1vw, 18px); letter-spacing: 0.2em; opacity: 0.35; transition: opacity 1.2s; }
         .footer { position: absolute; left: 3%; bottom: 2%; display: flex; align-items: center; gap: 0.8em;
@@ -109,6 +124,7 @@ class JarvisCard extends HTMLElement {
         <div class="hint">Tryk på kuglen for at tale</div>
         <div class="footer"><button class="reload" title="Genindlæs">↻</button><span class="version"></span></div>
         <div class="bottom"><div class="question"></div><div class="answer"></div><div class="where"></div></div>
+        <button class="end">AFSLUT</button>
       </ha-card>`;
     this._el = (selector) => root.querySelector(selector);
     if (this.config.full_height !== false) this._el("ha-card").classList.add("full");
@@ -122,7 +138,17 @@ class JarvisCard extends HTMLElement {
     } else {
       window.addEventListener("resize", this._onResize);
     }
-    this._canvas.addEventListener("click", () => this._tap());
+    if (this.config.tv) {
+      // Phone as the TV's microphone: hold the orb to talk, Jarvis answers from the TV.
+      this._el(".hint").textContent = "Tryk på kuglen for at starte Jarvis på tv'et";
+      this._canvas.addEventListener("pointerdown", (event) => { event.preventDefault(); this._press(true); });
+      ["pointerup", "pointercancel", "pointerleave"].forEach((name) =>
+        this._canvas.addEventListener(name, () => this._press(false)));
+      this._canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+      this._el(".end").addEventListener("click", () => this._stopLive("Samtalen er afsluttet"));
+    } else {
+      this._canvas.addEventListener("click", () => this._tap());
+    }
     this._el(".reload").addEventListener("click", () => location.reload());
     this._el(".version").textContent = VERSION ? `v${VERSION}` : "";
     this._particles = Array.from({ length: 70 }, () => ({
@@ -193,6 +219,61 @@ class JarvisCard extends HTMLElement {
     this._assist();
   }
 
+  async _press(down) {
+    const live = this._live;
+    if (down && !live) {
+      this._ripples.push({ born: performance.now() });
+      this._unlockAudio();
+      try {
+        await this._startLive();
+      } catch (error) {
+        this._stopLive();
+        this._flash(`Live fejlede: ${error.message || error}`);
+      }
+      return;
+    }
+    if (!live || !live.mic || live.held === down) return;
+    live.held = down;
+    live.mic.getAudioTracks().forEach((track) => { track.enabled = down; });
+    live.last = Date.now();
+    if (down) {
+      this._ripples.push({ born: performance.now() });
+      Object.assign(live, { mood: "listening", status: "Lytter" });
+    } else if (live.mood === "listening") {
+      Object.assign(live, { mood: "thinking", status: "Tænker" });
+    }
+    this._render();
+  }
+
+  async _callTv(live, track, stream) {
+    try {
+      const tv = (live.tv = new RTCPeerConnection());
+      tv.addTrack(track, stream);
+      await tv.setLocalDescription(await tv.createOffer());
+      await iceGathered(tv);
+      if (this._live !== live) return;
+      live.status = "Starter tv";
+      this._render();
+      const answer = await this._hass.callWS({
+        type: "ha_agent/tv/call",
+        sdp: tv.localDescription.sdp,
+        media_player: this.config.tv_player,
+        app: this.config.tv_app,
+      });
+      if (this._live !== live) return;
+      await tv.setRemoteDescription({ type: "answer", sdp: answer.sdp });
+      live.onTv = true;
+    } catch (error) {
+      if (this._live !== live) return;
+      live.audio.muted = false; // fall back to the phone's own speaker
+      this._flash(`Tv'et svarede ikke (${error.message || error}) – lyden kommer fra telefonen`);
+    } finally {
+      if (live.tvDone) live.tvDone();
+    }
+    if (this._live === live) Object.assign(live, { mood: "idle", status: "Hold inde for at tale" });
+    this._render();
+  }
+
   // Android and iOS only let a page play sound that starts inside the tap itself, so the
   // speaker element and audio context are created and started here, before any await.
   _unlockAudio() {
@@ -214,12 +295,22 @@ class JarvisCard extends HTMLElement {
 
   async _startLive() {
     const live = (this._live = { mood: "thinking", question: "", answer: "", status: "Forbinder", last: Date.now() });
+    if (this.config.tv) live.tvReady = new Promise((resolve) => { live.tvDone = resolve; });
     this._render();
     const session = await this._hass.callWS({ type: "ha_agent/live/session" });
     const pc = (live.pc = new RTCPeerConnection());
     live.audio = this._speaker;
     pc.ontrack = (event) => {
       const stream = event.streams[0];
+      if (this.config.tv) {
+        // The voice goes to the TV; the phone keeps a muted copy only to draw the orb.
+        live.audio.srcObject = stream;
+        live.audio.muted = true;
+        live.audio.play().catch(() => {});
+        live.outLevel = this._meter(stream);
+        this._callTv(live, event.track, stream);
+        return;
+      }
       // Chrome only delivers a remote WebRTC stream to Web Audio while a media element plays it.
       live.audio.srcObject = stream;
       live.audio.play().catch((error) => this._flash(`Lyden blev blokeret: ${error.message}`));
@@ -244,6 +335,7 @@ class JarvisCard extends HTMLElement {
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
     if (this._live !== live) throw new Error("stoppet");
+    if (this.config.tv) live.mic.getAudioTracks().forEach((track) => { track.enabled = false; });
     live.mic.getTracks().forEach((track) => pc.addTrack(track, live.mic));
     live.inLevel = this._meter(live.mic);
     live.channel = pc.createDataChannel("oai-events");
@@ -253,8 +345,14 @@ class JarvisCard extends HTMLElement {
       if (["failed", "disconnected", "closed"].includes(pc.iceConnectionState) && this._live === live) this._stopLive("Forbindelsen blev afbrudt");
     };
     live.channel.onopen = () => {
-      Object.assign(live, { mood: "listening", status: "Lytter" });
-      if (session.greeting) this._send(live, { type: "response.create", response: { instructions: session.greeting } });
+      if (!this.config.tv) Object.assign(live, { mood: "listening", status: "Lytter" });
+      const greet = () => {
+        if (session.greeting && this._live === live) {
+          this._send(live, { type: "response.create", response: { instructions: session.greeting } });
+        }
+      };
+      // On the TV, greet once the TV plays the voice.
+      Promise.resolve(live.tvReady).then(greet);
     };
     pc.onconnectionstatechange = () => {
       if (["failed", "closed", "disconnected"].includes(pc.connectionState) && this._live === live) this._stopLive("Forbindelsen blev afbrudt");
@@ -288,6 +386,8 @@ class JarvisCard extends HTMLElement {
     if (live.mic) live.mic.getTracks().forEach((track) => track.stop());
     if (live.channel) live.channel.close();
     if (live.pc) live.pc.close();
+    if (live.tv) live.tv.close();
+    if (live.tvDone) live.tvDone();
     if (live.audio) Object.assign(live.audio, { srcObject: null, muted: false });
     if (live.gain) live.gain.disconnect();
     if (live.question || live.answer) this._report("idle", live.question, live.answer);
@@ -359,7 +459,8 @@ class JarvisCard extends HTMLElement {
         break;
       case "output_audio_buffer.stopped":
       case "output_audio_buffer.cleared":
-        Object.assign(live, { mood: "listening", status: "Lytter" });
+        Object.assign(live, this.config.tv && !live.held
+          ? { mood: "idle", status: "Hold inde for at tale" } : { mood: "listening", status: "Lytter" });
         break;
       case "response.done": {
         live.newAnswer = true;
@@ -426,7 +527,11 @@ class JarvisCard extends HTMLElement {
     const speaker = attrs.speaker || (speakerState && speakerState.state);
     const notice = this._notice && this._notice.until > Date.now() ? this._notice.text : "";
     const sound = live && live.gain ? (live.boosted ? ` · lyd ×${live.gain.gain.value.toFixed(1)}` : " · lyd ikke forstærket") : "";
-    this._el(".where").textContent = notice || (live ? `Tryk på kuglen for at stoppe${sound}` : speaker && speaker !== "Telefon" ? `🔊 ${speaker}` : "");
+    const liveHint = this.config.tv
+      ? (live && live.onTv ? "Hold kuglen inde for at tale · Jarvis svarer på tv'et" : "Forbinder til tv'et …")
+      : `Tryk på kuglen for at stoppe${sound}`;
+    this._el(".end").style.display = live && this.config.tv ? "block" : "none";
+    this._el(".where").textContent = notice || (live ? liveHint : speaker && speaker !== "Telefon" ? `🔊 ${speaker}` : "");
     this._el(".bottom").style.opacity = showAnswer || notice ? 1 : 0;
     this._el(".hint").style.opacity = showAnswer || (this.config.tap_action && this.config.tap_action.action) === "none" ? 0 : 0.35;
   }

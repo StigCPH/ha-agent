@@ -1,3 +1,14 @@
+# v0.12.0
+
+Talk to Jarvis on the TV with the phone as microphone:
+
+- The Jarvis card has a TV mode (`tv: true`, `tv_player: media_player.<your tv>`).
+  The first tap starts the live conversation and opens the Jarvis app on the TV
+  if it is not running; then hold the orb to talk. Jarvis' voice plays on the TV,
+  over the home network (WebRTC phone -> TV, signalled through Home Assistant).
+- The microphone is only on while you hold the orb, so Jarvis does not hear
+  himself from the TV. If the TV does not answer, the voice falls back to the phone.
+
 # v0.11.2
 
 TV canvas on older TV browsers (Samsung 2019, Tizen 5):

@@ -17,9 +17,12 @@ import json
 from pathlib import Path
 import re
 import secrets
+import uuid
 
 from aiohttp import web
+import voluptuous as vol
 
+from homeassistant.components import websocket_api
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
@@ -30,6 +33,9 @@ from homeassistant.util import dt as dt_util
 from .const import ACTIVITY_SIGNAL, DOMAIN
 
 TV_SIGNAL = "ha_agent_tv_updated"
+TV_APP = "JarvisTV01.Jarvis"
+APP_START_SECONDS = 30
+ANSWER_SECONDS = 15
 MAX_WINDOWS = 4
 MAX_POINTS = 240
 CURVE_HOURS = 6
@@ -112,6 +118,9 @@ class TvCanvas:
         self.find_exposed = None
         self._store = Store(hass, 1, f"{DOMAIN}.tv")
         self._unwatch = None
+        self.listeners = 0  # open TV pages
+        self.listening = asyncio.Event()
+        self.pending_call = None
 
     async def load(self):
         saved = await self._store.async_load() or {}
@@ -198,6 +207,44 @@ class TvCanvas:
 
         self._unwatch = async_track_state_change_event(self.hass, watched, changed)
 
+    # --- Voice on the TV: the phone keeps the conversation and sends Jarvis' voice to the TV page ---
+
+    def listener_joined(self):
+        self.listeners += 1
+        self.listening.set()
+
+    def listener_left(self):
+        self.listeners = max(0, self.listeners - 1)
+        if not self.listeners:
+            self.listening.clear()
+
+    async def wait_for_screen(self, seconds):
+        try:
+            await asyncio.wait_for(self.listening.wait(), seconds)
+            return True
+        except asyncio.TimeoutError:
+            return False
+
+    async def call(self, sdp):
+        """Hand the phone's offer to the TV page and wait for its answer."""
+        call_id = uuid.uuid4().hex
+        future = self.hass.loop.create_future()
+        self.pending_call = {"id": call_id, "sdp": sdp, "future": future}
+        async_dispatcher_send(self.hass, TV_SIGNAL)
+        try:
+            return await asyncio.wait_for(future, ANSWER_SECONDS)
+        finally:
+            if self.pending_call and self.pending_call["id"] == call_id:
+                self.pending_call = None
+                async_dispatcher_send(self.hass, TV_SIGNAL)
+
+    def answer(self, call_id, sdp):
+        call = self.pending_call
+        if not call or call["id"] != call_id or call["future"].done():
+            return False
+        call["future"].set_result(sdp)
+        return True
+
     def describe(self):
         groups = camera_groups(self.hass)
         return {"on_screen": [{k: w[k] for k in ("kind", "name") } for w in self.windows],
@@ -230,8 +277,12 @@ class TvCanvas:
                 item["text"] = window.get("text", "")
             shown.append(item)
         activity = dict(runtime.activity) if runtime else {}
-        return {"conversation": {"state": activity.pop("state", "idle"), "attributes": activity},
-                "windows": shown}
+        result = {"conversation": {"state": activity.pop("state", "idle"), "attributes": activity},
+                  "windows": shown}
+        call = self.pending_call
+        if call:
+            result["call"] = {"id": call["id"], "sdp": call["sdp"]}
+        return result
 
 
 def _canvas(hass):
@@ -281,6 +332,9 @@ class TvEventsView(HomeAssistantView):
             changed.set()
 
         unsubscribe = [async_dispatcher_connect(hass, TV_SIGNAL, wake)]
+        canvas = _canvas(hass)
+        canvas.listener_joined()
+        unsubscribe.append(canvas.listener_left)
         runtime = _runtime(hass)
         if runtime:
             unsubscribe.append(async_dispatcher_connect(hass, ACTIVITY_SIGNAL + runtime.entry.entry_id, wake))
@@ -301,6 +355,63 @@ class TvEventsView(HomeAssistantView):
         return response
 
 
+class TvAnswerView(HomeAssistantView):
+    url = "/api/ha_agent/tv/answer"
+    name = "api:ha_agent:tv:answer"
+    requires_auth = False
+
+    async def post(self, request):
+        hass = request.app["hass"]
+        if not _allowed(hass, request):
+            return web.Response(status=403, text="Wrong or missing key")
+        try:
+            body = await request.json()
+            accepted = _canvas(hass).answer(str(body["id"]), str(body["sdp"]))
+        except (ValueError, KeyError, TypeError):
+            return web.Response(status=400, text="Expected id and sdp")
+        return web.Response(status=200 if accepted else 404)
+
+
+async def _start_app(hass, media_player, app):
+    """Turn the TV on and open the Jarvis app on it; best effort."""
+    state = hass.states.get(media_player)
+    if state is None:
+        return
+    try:
+        if state.state in ("off", "unavailable", "standby"):
+            await hass.services.async_call("media_player", "turn_on", {"entity_id": media_player}, blocking=True)
+            await asyncio.sleep(8)
+        await hass.services.async_call("media_player", "play_media", {
+            "entity_id": media_player, "media_content_type": "app", "media_content_id": app}, blocking=True)
+    except Exception:  # noqa: BLE001 - the wait below says whether it worked
+        pass
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "ha_agent/tv/call",
+    vol.Required("sdp"): str,
+    vol.Optional("media_player"): str,
+    vol.Optional("app"): str,
+})
+@websocket_api.async_response
+async def ws_call(hass, connection, msg):
+    canvas = _canvas(hass)
+    if not canvas:
+        connection.send_error(msg["id"], "tv_off", "The TV canvas is not running")
+        return
+    if not canvas.listeners and msg.get("media_player"):
+        await _start_app(hass, msg["media_player"], msg.get("app") or TV_APP)
+    if not await canvas.wait_for_screen(APP_START_SECONDS):
+        connection.send_error(msg["id"], "tv_off", "The Jarvis app is not open on the TV")
+        return
+    try:
+        sdp = await canvas.call(msg["sdp"])
+    except asyncio.TimeoutError:
+        connection.send_error(msg["id"], "tv_no_answer", "The TV did not answer")
+        return
+    connection.send_result(msg["id"], {"sdp": sdp})
+
+
 async def async_register(hass, find_exposed):
     if _canvas(hass):
         return
@@ -310,6 +421,8 @@ async def async_register(hass, find_exposed):
     hass.data[DOMAIN + "_tv"] = canvas
     hass.http.register_view(TvPageView())
     hass.http.register_view(TvEventsView())
+    hass.http.register_view(TvAnswerView())
+    websocket_api.async_register_command(hass, ws_call)
 
 
 async def run_screen_tool(hass, arguments):

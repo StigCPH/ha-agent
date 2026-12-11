@@ -150,6 +150,44 @@
     stage.classList.toggle("has-windows", windows.length > 0);
   }
 
+  // Voice on the TV: the phone keeps the conversation with Jarvis and sends his voice here.
+  const voice = document.createElement("audio");
+  voice.autoplay = true;
+  document.body.appendChild(voice);
+  let call = null;
+
+  function gathered(pc) {
+    return new Promise((resolve) => {
+      if (pc.iceGatheringState === "complete") return resolve();
+      const timer = setTimeout(resolve, 3000);
+      pc.addEventListener("icegatheringstatechange", () => {
+        if (pc.iceGatheringState === "complete") { clearTimeout(timer); resolve(); }
+      });
+    });
+  }
+
+  function answerCall(offer) {
+    if (call && call.id === offer.id) return;
+    if (call) call.pc.close();
+    const pc = new RTCPeerConnection();
+    call = { id: offer.id, pc: pc };
+    pc.ontrack = (event) => {
+      voice.srcObject = event.streams[0] || new MediaStream([event.track]);
+      const playing = voice.play();
+      if (playing) playing.catch(() => {});
+    };
+    pc.setRemoteDescription({ type: "offer", sdp: offer.sdp })
+      .then(() => pc.createAnswer())
+      .then((answer) => pc.setLocalDescription(answer))
+      .then(() => gathered(pc))
+      .then(() => fetch(`/api/ha_agent/tv/answer?key=${encodeURIComponent(key)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: offer.id, sdp: pc.localDescription.sdp }),
+      }))
+      .catch(() => { pc.close(); if (call && call.pc === pc) call = null; });
+  }
+
   function connect() {
     const events = new EventSource(`/api/ha_agent/tv/events?key=${encodeURIComponent(key)}`);
     events.onmessage = (message) => {
@@ -160,6 +198,7 @@
       makeCard(data.conversation);
       if (card) card.hass = hassFrom(data.conversation);
       layout(data.windows || []);
+      if (data.call) answerCall(data.call);
     };
     events.onerror = () => { lost.style.opacity = 0.5; };
   }

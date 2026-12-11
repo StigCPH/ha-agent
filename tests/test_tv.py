@@ -40,6 +40,7 @@ def canvas(monkeypatch):
 def make(monkeypatch, find=lambda hass, name: []):
     item, hass = canvas(monkeypatch)
     item.hass, item.windows, item.key, item.find_exposed, item._unwatch = hass, [], "k", find, None
+    item.listeners, item.pending_call = 0, None
     monkeypatch.setattr(item, "_watch", lambda: None)
     return item
 
@@ -134,3 +135,24 @@ def test_weather_and_thermostats_show_their_temperature():
     assert tv.value_of(climate) == (21.5, "°C")
     assert tv.value_of(sensor) == ("55", "%")
     assert tv.value_of(None) == (None, None)
+
+
+@pytest.mark.asyncio
+async def test_phone_call_reaches_the_tv_and_gets_its_answer(monkeypatch):
+    import asyncio
+    screen = make(monkeypatch)
+    screen.hass.loop = asyncio.get_running_loop()
+    screen.listening = asyncio.Event()
+    assert not await screen.wait_for_screen(0.01)
+    screen.listener_joined()
+    assert await screen.wait_for_screen(0.01)
+    calling = asyncio.ensure_future(screen.call("offer-sdp"))
+    await asyncio.sleep(0)
+    offer = screen.snapshot(None)["call"]
+    assert offer["sdp"] == "offer-sdp"
+    assert not screen.answer("someone-else", "x")
+    assert screen.answer(offer["id"], "answer-sdp")
+    assert await calling == "answer-sdp"
+    assert "call" not in screen.snapshot(None)
+    screen.listener_left()
+    assert not screen.listening.is_set()
