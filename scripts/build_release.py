@@ -17,7 +17,7 @@ def build(root, output, tag=None):
             relative=p.relative_to(component)
             if not p.is_file() or any(part.startswith(".") or part=="__pycache__" for part in relative.parts):
                 continue
-            if p.suffix in {".py",".json",".yaml",".png",".svg",".js"} or relative.as_posix()=="agent_instructions.txt":
+            if p.suffix in {".py",".json",".yaml",".png",".svg",".js",".html"} or relative.as_posix()=="agent_instructions.txt":
                 z.write(p,relative.as_posix())
     digest=hashlib.sha256(archive.read_bytes()).hexdigest()
     (output/"SHA256SUMS").write_text(digest+"  ha_agent.zip\n")

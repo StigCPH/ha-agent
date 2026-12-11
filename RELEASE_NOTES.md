@@ -1,3 +1,8 @@
+# v0.11.1
+
+The release package now includes the TV canvas page (www/tv.html); v0.11.0
+answered the canvas address with an error.
+
 # v0.11.0
 
 Jarvis' TV canvas: a full-screen page Jarvis owns, for a TV.
