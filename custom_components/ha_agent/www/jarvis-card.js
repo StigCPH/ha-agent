@@ -221,7 +221,10 @@ class JarvisCard extends HTMLElement {
     live.inLevel = this._meter(live.mic);
     live.channel = pc.createDataChannel("oai-events");
     live.channel.onmessage = (message) => this._onLiveEvent(live, JSON.parse(message.data));
-    live.channel.onopen = () => Object.assign(live, { mood: "listening", status: "Lytter" });
+    live.channel.onopen = () => {
+      Object.assign(live, { mood: "listening", status: "Lytter" });
+      if (session.greeting) this._send(live, { type: "response.create", response: { instructions: session.greeting } });
+    };
     pc.onconnectionstatechange = () => {
       if (["failed", "closed", "disconnected"].includes(pc.connectionState) && this._live === live) this._stopLive("Forbindelsen blev afbrudt");
     };

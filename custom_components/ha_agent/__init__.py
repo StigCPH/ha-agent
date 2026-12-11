@@ -24,7 +24,7 @@ from .live import LIVE_SCOPE, async_register as register_live
 from .runtime import Runtime
 
 _LOGGER = logging.getLogger(__name__)
-PLATFORMS = [Platform.AI_TASK, Platform.CONVERSATION, Platform.SENSOR, Platform.BUTTON, Platform.SELECT, Platform.NUMBER]
+PLATFORMS = [Platform.AI_TASK, Platform.CONVERSATION, Platform.SENSOR, Platform.BUTTON, Platform.SELECT, Platform.NUMBER, Platform.TEXT, Platform.SWITCH]
 
 async def _register_card(hass):
     """Serve the Jarvis dashboard card from this integration and load it in every dashboard."""

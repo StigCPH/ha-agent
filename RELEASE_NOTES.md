@@ -1,3 +1,13 @@
+# v0.9.0
+
+- **Live instructions** text (up to 255 characters): your own instructions for
+  Jarvis live, added from the next conversation.
+- **Live greeting** switch (on by default): Jarvis speaks first when a live
+  conversation starts, following your instructions.
+- Jarvis live can give an exposed device an extra name when you ask
+  ("call the LGB phone Louise's phone"); it refuses names that are taken and
+  devices it cannot see.
+
 # v0.8.2
 
 New **Live volume** number (50–400 %, default 200 %): Jarvis live's voice is

@@ -54,3 +54,31 @@ async def test_bad_arguments_and_tool_errors_come_back_as_errors():
 def test_session_voice_is_chosen_or_falls_back_to_marin():
     assert session_config("d", "i", [], "coral")["audio"]["output"]["voice"] == "coral"
     assert session_config("d", "i", [], "nope")["audio"]["output"]["voice"] == "marin"
+
+class FakeRegistry:
+    def __init__(self, entries):
+        self.entries, self.updates = entries, []
+    def async_get(self, entity_id):
+        return self.entries.get(entity_id)
+    def async_update_entity(self, entity_id, **changes):
+        self.updates.append((entity_id, changes))
+
+def alias_world(monkeypatch, exposed=("device_tracker.lgb",)):
+    import custom_components.ha_agent.live as live
+    states = [NS(entity_id="device_tracker.lgb", name="LGB Galaxy S22+"), NS(entity_id="light.tv", name="Tv lampe")]
+    registry = FakeRegistry({s.entity_id: NS(aliases={"Mobil"} if s.entity_id == "device_tracker.lgb" else set()) for s in states})
+    monkeypatch.setattr(live.er, "async_get", lambda hass: registry)
+    monkeypatch.setattr(live, "async_should_expose", lambda hass, assistant, entity_id: entity_id in exposed)
+    return live, NS(states=NS(async_all=lambda: states)), registry
+
+def test_alias_is_added_to_the_one_exposed_match(monkeypatch):
+    live, hass, registry = alias_world(monkeypatch)
+    result = live.add_alias(hass, "lgb galaxy s22+", "Louises telefon")
+    assert result["success"] and registry.updates == [("device_tracker.lgb", {"aliases": {"Mobil", "Louises telefon"}})]
+
+def test_alias_refuses_hidden_unknown_or_taken_names(monkeypatch):
+    live, hass, registry = alias_world(monkeypatch)
+    assert "error" in live.add_alias(hass, "Tv lampe", "Lampen")  # not exposed
+    assert "error" in live.add_alias(hass, "LGB Galaxy S22+", "mobil")  # already taken
+    assert "error" in live.add_alias(hass, "LGB Galaxy S22+", " ")
+    assert registry.updates == []

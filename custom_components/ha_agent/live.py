@@ -14,7 +14,8 @@ from homeassistant.components import conversation, websocket_api
 from homeassistant.const import CONF_LLM_HASS_API
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import llm
+from homeassistant.components.homeassistant.exposed_entities import async_should_expose
+from homeassistant.helpers import entity_registry as er, llm
 from homeassistant.util import dt as dt_util
 
 from .auth import AuthenticationError
@@ -39,6 +40,49 @@ def realtime_base(project_endpoint):
         raise ValueError("The project endpoint is not a Foundry endpoint")
     return f"https://{resource}.openai.azure.com"
 
+ALIAS_TOOL = {
+    "type": "function", "name": "JarvisAddAlias",
+    "description": "Give a home device an extra name (alias) the user can call it by from now on. "
+                   "Use when the user asks you to remember a nickname for a device.",
+    "parameters": {"type": "object", "properties": {
+        "name": {"type": "string", "description": "The device's current name or an alias it already has"},
+        "alias": {"type": "string", "description": "The new name to add"},
+    }, "required": ["name", "alias"]},
+}
+GREETING = ("Samtalen er lige startet. Hils kort på brugeren, og følg brugerens egne instrukser for "
+            "starten af en samtale, hvis der er nogen.")
+
+def find_exposed(hass, name):
+    """Exposed entities whose name or alias matches name, case-insensitively."""
+    wanted = name.strip().casefold()
+    registry = er.async_get(hass)
+    matches = []
+    for state in hass.states.async_all():
+        if not async_should_expose(hass, conversation.DOMAIN, state.entity_id):
+            continue
+        entry = registry.async_get(state.entity_id)
+        names = {state.name, *(a for a in (entry.aliases if entry else ()) if isinstance(a, str))}
+        if wanted in {n.casefold() for n in names if n}:
+            matches.append((state, entry))
+    return matches
+
+def add_alias(hass, name, alias):
+    alias = alias.strip()
+    if not alias or len(alias) > 60:
+        return {"error": "The alias must be 1-60 characters"}
+    matches = find_exposed(hass, name)
+    if not matches:
+        return {"error": f"No device the assistant can see is called {name!r}"}
+    if len(matches) > 1:
+        return {"error": "Several devices match; ask which one", "candidates": [s.name for s, _ in matches]}
+    state, entry = matches[0]
+    if entry is None:
+        return {"error": f"{state.name} cannot have aliases (it has no registry entry)"}
+    if find_exposed(hass, alias):
+        return {"error": f"Another device is already called {alias!r}"}
+    er.async_get(hass).async_update_entity(state.entity_id, aliases={*entry.aliases, alias})
+    return {"success": True, "device": state.name, "alias": alias}
+
 def realtime_tools(api_instance):
     """Assist tools in the realtime function-tool shape."""
     from .conversation import format_tools
@@ -61,6 +105,14 @@ def _runtime(hass):
 def _voice(runtime):
     entity = getattr(runtime, "live_voice", None)
     return entity.current_option if entity else VOICE
+
+def _own_instructions(runtime):
+    entity = getattr(runtime, "live_instructions", None)
+    return (entity.native_value or "").strip() if entity else ""
+
+def _greets(runtime):
+    entity = getattr(runtime, "live_greeting", None)
+    return bool(entity and entity.is_on)
 
 def _settings(runtime):
     return {**runtime.entry.data, **runtime.entry.options}
@@ -91,8 +143,11 @@ async def ws_session(hass, connection, msg):
             return
         base = realtime_base(settings[CONF_PROJECT])
         api = await _api(hass, runtime, connection, msg)
-        tools = realtime_tools(api) if api else []
+        tools = [*realtime_tools(api), ALIAS_TOOL] if api else []
         instructions = INSTRUCTIONS.format(now=dt_util.now().strftime("%A %d. %B %Y kl. %H:%M"))
+        own = _own_instructions(runtime)
+        if own:
+            instructions += "\n\nBrugerens egne instrukser til dig (følg dem):\n" + own
         if api and api.api_prompt:
             instructions += "\n\n" + api.api_prompt
         token = await runtime.live_tokens.token()
@@ -112,6 +167,8 @@ async def ws_session(hass, connection, msg):
     connection.send_result(msg["id"], {
         "client_secret": data["value"], "expires_at": data.get("expires_at"),
         "calls_url": base + "/openai/v1/realtime/calls", "deployment": deployment,
+        # A response's own instructions replace the session's, so the greeting carries both.
+        "greeting": instructions + "\n\n" + GREETING if _greets(runtime) else None,
     })
 
 @websocket_api.websocket_command({
@@ -125,6 +182,14 @@ async def ws_tool(hass, connection, msg):
         api = await _api(hass, _runtime(hass), connection, msg)
     except HomeAssistantError as error:
         api = None
+    if msg["name"] == ALIAS_TOOL["name"] and api is not None:
+        try:
+            arguments = json.loads(msg["arguments"] or "{}")
+            result = add_alias(hass, str(arguments["name"]), str(arguments["alias"]))
+        except (ValueError, KeyError, TypeError):
+            result = {"error": "JarvisAddAlias needs name and alias"}
+        connection.send_result(msg["id"], result)
+        return
     connection.send_result(msg["id"], await run_tool(api, msg["name"], msg["arguments"]))
 
 async def run_tool(api, name, arguments):
