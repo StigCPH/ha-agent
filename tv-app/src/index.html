@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<title>Jarvis</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #04070d; color: #e6f6ff; overflow: hidden;
+    font-family: "Segoe UI", Roboto, sans-serif; display: flex; align-items: center; justify-content: center; }
+  .text { font-size: 4vh; letter-spacing: 0.6em; font-weight: 300; opacity: 0.8; }
+  .sub { font-size: 2vh; letter-spacing: 0.2em; opacity: 0.45; margin-top: 2vh; text-align: center; }
+</style>
+</head>
+<body>
+<div><div class="text">JARVIS</div><div class="sub" id="sub">Forbinder …</div></div>
+<script>
+  // Filled in by build.ps1 from the "TV link" sensor; never committed with a real key.
+  var CANVAS = "__CANVAS_URL__";
+  function go() {
+    // Check that Home Assistant answers before leaving, so a TV that starts before the network shows why.
+    var request = new XMLHttpRequest();
+    request.open("GET", CANVAS, true);
+    request.timeout = 8000;
+    request.onload = function () {
+      if (request.status === 200) location.replace(CANVAS);
+      else retry("Home Assistant svarede " + request.status);
+    };
+    request.onerror = request.ontimeout = function () { retry("Ingen forbindelse til Home Assistant"); };
+    request.send();
+  }
+  function retry(reason) {
+    document.getElementById("sub").textContent = reason + " · prøver igen";
+    setTimeout(go, 5000);
+  }
+  go();
+</script>
+</body>
+</html>

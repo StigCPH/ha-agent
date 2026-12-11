@@ -140,3 +140,16 @@ Microsoft references:
 - https://learn.microsoft.com/en-us/entra/identity-platform/certificate-credentials
 - https://learn.microsoft.com/en-us/azure/foundry/concepts/rbac-foundry
 - https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/agent-endpoint-authorization
+
+## Jarvis on the TV
+
+Jarvis owns a full-screen canvas for a TV: the orb, which follows a live
+conversation on the phone, and up to four windows (camera, value with a curve,
+or a note) that Jarvis opens and closes when you ask. The canvas lives at the
+address in the `path` attribute of the diagnostic sensor **TV link**; the key in
+it is secret (it lets a screen watch the canvas and the cameras on it).
+
+`tv-app/` is a small Samsung (Tizen) app that opens the canvas in full screen.
+Build and install it with `tv-app/build.ps1` (needs Tizen Studio, a Samsung
+certificate profile and the TV in developer mode). Its app id is
+`JarvisTV01.Jarvis`.
