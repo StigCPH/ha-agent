@@ -1,3 +1,8 @@
+# v0.12.3
+
+- TV mode falls back to the phone's speaker, with a reason, when the phone cannot
+  reach the TV (for example on mobile data instead of the home wifi).
+
 # v0.12.2
 
 - The TV page reloads only once Home Assistant answers again, so a restart no

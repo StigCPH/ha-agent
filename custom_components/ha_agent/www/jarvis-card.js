@@ -262,6 +262,14 @@ class JarvisCard extends HTMLElement {
       });
       if (this._live !== live) return;
       await tv.setRemoteDescription({ type: "answer", sdp: answer.sdp });
+      // The TV is only reachable on the home network: give up after a few seconds (e.g. on mobile data).
+      for (let i = 0; i < 32 && !["connected", "completed"].includes(tv.iceConnectionState); i++) {
+        if (tv.iceConnectionState === "failed") break;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      if (!["connected", "completed"].includes(tv.iceConnectionState)) {
+        throw new Error("telefonen kan ikke nå tv'et – er den på hjemmets wifi?");
+      }
       live.onTv = true;
     } catch (error) {
       if (this._live !== live) return;
