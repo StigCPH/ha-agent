@@ -2,7 +2,10 @@
   "domain": "ha_agent",
   "name": "HA",
   "after_dependencies": [
+    "automation",
+    "logbook",
     "media_player",
+    "recorder",
     "tts"
   ],
   "codeowners": [
@@ -20,5 +23,5 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/StigCPH/ha-agent/issues",
   "requirements": [],
-  "version": "0.10.0"
+  "version": "0.10.1"
 }

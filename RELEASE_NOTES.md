@@ -1,3 +1,8 @@
+# v0.10.1
+
+Manifest lists automation, logbook and recorder as after-dependencies (used by
+the read-only tools from v0.10.0).
+
 # v0.10.0
 
 Jarvis live can read the home's past and setup, read-only:
