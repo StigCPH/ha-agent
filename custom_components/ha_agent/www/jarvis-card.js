@@ -84,7 +84,7 @@ class JarvisCard extends HTMLElement {
           transition: opacity 1.2s; }
         .question { font-size: clamp(13px, 1.4vw, 24px); opacity: 0.55; margin-bottom: 0.6em; }
         .answer { font-size: clamp(16px, 2.2vw, 38px); font-weight: 300; line-height: 1.35;
-          max-height: 6.8em; overflow: hidden; text-shadow: 0 0 18px rgba(56, 189, 248, 0.35); }
+          max-height: 6.8em; overflow-y: auto; scrollbar-width: none; text-shadow: 0 0 18px rgba(56, 189, 248, 0.35); }
         canvas { cursor: pointer; }
         .hint { position: absolute; left: 0; right: 0; bottom: 6%; text-align: center; pointer-events: none;
           font-size: clamp(11px, 1.1vw, 18px); letter-spacing: 0.2em; opacity: 0.35; transition: opacity 1.2s; }
@@ -161,6 +161,7 @@ class JarvisCard extends HTMLElement {
     if (this._live) return this._stopLive();
     const mode = this.config.mode || "auto";
     if (!this.config.tap_action && mode !== "assist") {
+      this._unlockAudio();
       try {
         return await this._startLive();
       } catch (error) {
@@ -169,6 +170,20 @@ class JarvisCard extends HTMLElement {
       }
     }
     this._assist();
+  }
+
+  // Android and iOS only let a page play sound that starts inside the tap itself, so the
+  // speaker element and audio context are created and started here, before any await.
+  _unlockAudio() {
+    if (!this._speaker) {
+      this._speaker = document.createElement("audio");
+      this._speaker.autoplay = true;
+      this._speaker.setAttribute("playsinline", "");
+      this._el("ha-card").appendChild(this._speaker);
+    }
+    this._speaker.play().catch(() => {});
+    if (!this._audioContext) this._audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    this._audioContext.resume().catch(() => {});
   }
 
   _flash(text) {
@@ -181,10 +196,10 @@ class JarvisCard extends HTMLElement {
     this._render();
     const session = await this._hass.callWS({ type: "ha_agent/live/session" });
     const pc = (live.pc = new RTCPeerConnection());
-    live.audio = new Audio();
-    live.audio.autoplay = true;
+    live.audio = this._speaker;
     pc.ontrack = (event) => {
       live.audio.srcObject = event.streams[0];
+      live.audio.play().catch((error) => this._flash(`Lyden blev blokeret: ${error.message}`));
       live.outLevel = this._meter(event.streams[0]);
     };
     live.mic = await navigator.mediaDevices.getUserMedia({
@@ -222,14 +237,13 @@ class JarvisCard extends HTMLElement {
     live.channel?.close();
     live.pc?.close();
     if (live.audio) live.audio.srcObject = null;
-    live.context?.close?.();
     if (live.question || live.answer) this._report("idle", live.question, live.answer);
     if (notice) this._flash(notice);
     this._render();
   }
 
   _meter(stream) {
-    const context = new (window.AudioContext || window.webkitAudioContext)();
+    const context = this._audioContext;
     const analyser = context.createAnalyser();
     analyser.fftSize = 512;
     context.createMediaStreamSource(stream).connect(analyser);
@@ -334,7 +348,13 @@ class JarvisCard extends HTMLElement {
     const age = attrs.answered_at ? (Date.now() - new Date(attrs.answered_at).getTime()) / 1000 : Infinity;
     const showAnswer = Boolean(live) || mood === "thinking" || age < ANSWER_SECONDS;
     this._el(".question").textContent = attrs.question ? `“${attrs.question}”` : "";
-    this._el(".answer").textContent = mood === "thinking" && !attrs.answer ? "…" : attrs.answer || "";
+    const answer = this._el(".answer");
+    const answerText = mood === "thinking" && !attrs.answer ? "…" : attrs.answer || "";
+    if (answer.textContent !== answerText) {
+      answer.textContent = answerText;
+      answer.style.fontSize = answerText.length > 160 ? "clamp(14px, 1.6vw, 28px)" : "";
+      answer.scrollTop = answer.scrollHeight;
+    }
     const speaker = attrs.speaker || this._hass.states[this.config.speaker]?.state;
     const notice = this._notice && this._notice.until > Date.now() ? this._notice.text : "";
     this._el(".where").textContent = notice || (live ? "Tryk på kuglen for at stoppe" : speaker && speaker !== "Telefon" ? `🔊 ${speaker}` : "");

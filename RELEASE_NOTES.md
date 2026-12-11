@@ -1,3 +1,10 @@
+# v0.8.1
+
+- Jarvis live is heard on phones: the speaker starts inside the tap, as Android
+  and iOS require.
+- Long answers scroll to the newest words and use a smaller font; Jarvis is told
+  to answer in one or two sentences and that it is a voice conversation.
+
 # v0.8.0
 
 - New **Live voice** select: the voice Jarvis live speaks with (default marin).
