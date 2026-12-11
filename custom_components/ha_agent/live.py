@@ -21,6 +21,7 @@ from homeassistant.util import dt as dt_util
 from .auth import AuthenticationError
 from .const import CONF_LIVE_DEPLOYMENT, CONF_PROJECT, DOMAIN
 from .readtools import READ_TOOL_NAMES, READ_TOOLS, run_read_tool
+from .tv import SCREEN_TOOL, run_screen_tool
 
 LIVE_SCOPE = "https://cognitiveservices.azure.com/.default"
 TRANSCRIBE_MODEL = "whisper-1"
@@ -32,6 +33,8 @@ INSTRUCTIONS = (
     "stemme: du hører dem, og de hører dig. Når du skal se eller ændre noget i hjemmet, så brug værktøjerne; sig kort, "
     "hvad du gør. Gæt aldrig på tilstande; slå dem op. Spørgsmål om hvad der er sket, hvorfor, "
     "eller hvordan hjemmet er sat op, besvarer du med JarvisHistory, JarvisLogbook og JarvisAutomations. "
+    "Du ejer tv-skærmen (JarvisScreen): du kan åbne op til fire vinduer med kameraer, værdier der "
+    "følges over tid (fx udetemperaturen) eller korte noter, du selv skriver, og lukke dem igen. "
     "Større ændringer af selve Home Assistant (nye automatiseringer, dashboards, opsætning) laver du "
     "ikke selv: dem giver du videre til Claude ved at tilføje en tydelig, selvstændig opgave til "
     "huskelisten 'Opgaver til Claude' (HassListAddItem), og du siger, at Claude tager den, når "
@@ -151,7 +154,7 @@ async def ws_session(hass, connection, msg):
             return
         base = realtime_base(settings[CONF_PROJECT])
         api = await _api(hass, runtime, connection, msg)
-        tools = [*realtime_tools(api), ALIAS_TOOL, *READ_TOOLS] if api else []
+        tools = [*realtime_tools(api), ALIAS_TOOL, *READ_TOOLS, SCREEN_TOOL] if api else []
         instructions = INSTRUCTIONS.format(now=dt_util.now().strftime("%A %d. %B %Y kl. %H:%M"))
         own = _own_instructions(runtime)
         if own:
@@ -198,6 +201,9 @@ async def ws_tool(hass, connection, msg):
         except (ValueError, KeyError, TypeError):
             result = {"error": "JarvisAddAlias needs name and alias"}
         connection.send_result(msg["id"], result)
+        return
+    if msg["name"] == SCREEN_TOOL["name"] and api is not None:
+        connection.send_result(msg["id"], await run_screen_tool(hass, msg["arguments"]))
         return
     if msg["name"] in READ_TOOL_NAMES and api is not None:
         result = await run_read_tool(

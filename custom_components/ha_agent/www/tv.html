@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #04070d; overflow: hidden; cursor: none;
+    font-family: "Segoe UI", Roboto, system-ui, sans-serif; color: #e6f6ff; }
+  #stage { position: absolute; inset: 0; display: flex; }
+  #windows { flex: 0 0 0; display: grid; gap: 1.2vh; padding: 0; transition: flex-basis 0.8s ease, padding 0.8s; }
+  #stage.has-windows #windows { flex-basis: 74%; padding: 2vh 0 2vh 2vh; box-sizing: border-box; }
+  #windows.n1 { grid-template: 1fr / 1fr; }
+  #windows.n2 { grid-template: 1fr 1fr / 1fr; }
+  #windows.n3, #windows.n4 { grid-template: 1fr 1fr / 1fr 1fr; }
+  #orb { flex: 1 1 auto; position: relative; min-width: 0; }
+  #orb jarvis-card { position: absolute; inset: 0; }
+  .window { position: relative; background: #000; border-radius: 1.2vh; overflow: hidden; min-height: 0;
+    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35), 0 0 3vh rgba(56, 189, 248, 0.15); animation: open 0.6s ease; }
+  .window img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .window .title { position: absolute; left: 1.4vh; top: 1.2vh; font-size: 2.2vh; letter-spacing: 0.25em;
+    text-transform: uppercase; padding: 0.4vh 1vh; border-radius: 0.6vh; background: rgba(4, 7, 13, 0.6); }
+  .window .offline { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-size: 2.6vh; letter-spacing: 0.2em; opacity: 0.6; }
+  .window.value, .window.note { background: radial-gradient(ellipse at top left, #0b1a2e 0%, #04070d 80%); }
+  .value .number { position: absolute; left: 0; right: 0; top: 22%; text-align: center; font-weight: 200;
+    font-size: 13vh; font-variant-numeric: tabular-nums; text-shadow: 0 0 3vh rgba(56, 189, 248, 0.45); }
+  .value .number small { font-size: 0.35em; opacity: 0.6; margin-left: 0.2em; }
+  .value svg { position: absolute; left: 3%; right: 3%; bottom: 6%; width: 94%; height: 34%; overflow: visible; }
+  .value .range { position: absolute; right: 3%; bottom: 1.5%; font-size: 1.6vh; opacity: 0.45; }
+  .note .text { position: absolute; inset: 7vh 3vh 3vh 3vh; font-size: 3.2vh; line-height: 1.4; font-weight: 300;
+    white-space: pre-wrap; overflow: hidden; }
+  @keyframes open { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: none; } }
+  #lost { position: absolute; right: 2vh; bottom: 2vh; font-size: 1.8vh; opacity: 0; transition: opacity 1s; }
+</style>
+</head>
+<body>
+<div id="stage"><div id="windows"></div><div id="orb"></div></div>
+<div id="lost">Forbinder igen …</div>
+<script>
+  const key = new URLSearchParams(location.search).get("key") || "";
+  const stage = document.getElementById("stage");
+  const area = document.getElementById("windows");
+  const lost = document.getElementById("lost");
+  const open = new Map();
+  let card = null;
+  let lastConversation = { state: "idle", attributes: {} };
+  let lastMessage = Date.now();
+
+  function hassFrom(conversation) {
+    return {
+      states: { "sensor.ha_conversation": { entity_id: "sensor.ha_conversation", ...conversation } },
+      callWS: () => Promise.reject(new Error("tv")),
+    };
+  }
+
+  function makeCard(conversation) {
+    if (card || !customElements.get("jarvis-card")) return;
+    card = document.createElement("jarvis-card");
+    card.setConfig({ full_height: false, tap_action: { action: "none" }, mode: "assist", name: "JARVIS", display: true });
+    document.getElementById("orb").appendChild(card);
+    card.hass = hassFrom(conversation);
+  }
+
+  function cameraWindow(entry) {
+    const img = document.createElement("img");
+    entry.box.prepend(img);
+    img.onerror = () => {
+      // The live stream failed: fall back to a fresh still every second.
+      if (entry.poll) return;
+      entry.poll = setInterval(() => { img.src = `${entry.win.still}&t=${Date.now()}`; }, 1000);
+    };
+    if (entry.win.online) img.src = entry.win.stream;
+    entry.stop = () => { clearInterval(entry.poll); img.src = ""; };
+    if (!entry.win.online) {
+      const off = document.createElement("div");
+      off.className = "offline";
+      off.textContent = "Kameraet er offline";
+      entry.box.append(off);
+    }
+  }
+
+  const fmt = (n) => n.toLocaleString("da-DK", { maximumFractionDigits: 1 });
+
+  function curve(points) {
+    if (points.length < 2) return "";
+    const xs = points.map((p) => p[0]);
+    const ys = points.map((p) => p[1]);
+    const [x0, x1] = [Math.min(...xs), Math.max(...xs)];
+    let [y0, y1] = [Math.min(...ys), Math.max(...ys)];
+    if (y1 - y0 < 1e-9) { y0 -= 1; y1 += 1; }
+    const at = (p) => `${((p[0] - x0) / (x1 - x0 || 1) * 1000).toFixed(1)},${(100 - (p[1] - y0) / (y1 - y0) * 100).toFixed(1)}`;
+    return points.map(at).join(" ");
+  }
+
+  function valueWindow(entry) {
+    entry.box.insertAdjacentHTML("afterbegin", `<div class="number"></div>
+      <svg viewBox="0 0 1000 100" preserveAspectRatio="none"><polyline fill="none" stroke="rgb(56,189,248)"
+        stroke-width="3" vector-effect="non-scaling-stroke" stroke-linejoin="round"></polyline></svg>
+      <div class="range"></div>`);
+    entry.update = (win) => {
+      const number = entry.box.querySelector(".number");
+      const value = Number(win.value);
+      number.textContent = Number.isFinite(value) ? value.toLocaleString("da-DK", { maximumFractionDigits: 1 }) : win.value;
+      if (win.unit) number.insertAdjacentHTML("beforeend", `<small></small>`), number.lastChild.textContent = win.unit;
+      entry.box.querySelector("polyline").setAttribute("points", curve(win.points || []));
+      const ys = (win.points || []).map((p) => p[1]);
+      entry.box.querySelector(".range").textContent = ys.length > 1
+        ? `seneste timer · ${fmt(Math.min(...ys))} – ${fmt(Math.max(...ys))}` : "";
+    };
+  }
+
+  function noteWindow(entry) {
+    entry.box.insertAdjacentHTML("afterbegin", `<div class="text"></div>`);
+    entry.update = (win) => { entry.box.querySelector(".text").textContent = win.text || ""; };
+  }
+
+  function showWindow(win) {
+    const box = document.createElement("div");
+    box.className = `window ${win.kind}`;
+    const title = document.createElement("div");
+    title.className = "title";
+    title.textContent = win.title;
+    box.append(title);
+    const entry = { box, win, poll: null, stop: () => {}, update: () => {} };
+    ({ camera: cameraWindow, value: valueWindow, note: noteWindow }[win.kind] || noteWindow)(entry);
+    return entry;
+  }
+
+  function layout(windows) {
+    const wanted = windows.map((w) => w.id);
+    for (const [id, entry] of open) {
+      if (!wanted.includes(id)) {
+        entry.stop();
+        entry.box.remove();
+        open.delete(id);
+      }
+    }
+    windows.forEach((win, index) => {
+      let entry = open.get(win.id);
+      if (!entry) {
+        entry = showWindow(win);
+        open.set(win.id, entry);
+      }
+      entry.win = win;
+      entry.update(win);
+      if (area.children[index] !== entry.box) area.insertBefore(entry.box, area.children[index] || null);
+    });
+    area.className = windows.length ? `n${windows.length}` : "";
+    stage.classList.toggle("has-windows", windows.length > 0);
+  }
+
+  function connect() {
+    const events = new EventSource(`/api/ha_agent/tv/events?key=${encodeURIComponent(key)}`);
+    events.onmessage = (message) => {
+      lastMessage = Date.now();
+      lost.style.opacity = 0;
+      const data = JSON.parse(message.data);
+      lastConversation = data.conversation;
+      makeCard(data.conversation);
+      if (card) card.hass = hassFrom(data.conversation);
+      layout(data.windows || []);
+    };
+    events.onerror = () => { lost.style.opacity = 0.5; };
+  }
+
+  // A TV left on for days: if nothing arrives for a minute, start over.
+  setInterval(() => { if (Date.now() - lastMessage > 60000) location.reload(); }, 15000);
+  const script = document.createElement("script");
+  script.src = `/ha_agent/jarvis-card.js?t=${Date.now()}`;
+  script.onload = () => makeCard(lastConversation);
+  document.head.appendChild(script);
+  connect();
+</script>
+</body>
+</html>

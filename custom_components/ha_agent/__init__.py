@@ -20,7 +20,8 @@ from homeassistant.loader import async_get_integration
 from .auth import AuthenticationError, CertificateIdentity, TokenProvider
 from .client import FoundryClient, ProviderError
 from .const import *
-from .live import LIVE_SCOPE, async_register as register_live
+from .live import LIVE_SCOPE, async_register as register_live, find_exposed
+from .tv import async_register as register_tv
 from .runtime import Runtime
 
 _LOGGER = logging.getLogger(__name__)
@@ -32,6 +33,7 @@ async def _register_card(hass):
         return
     hass.data[DOMAIN + "_card"] = True
     register_live(hass)
+    await register_tv(hass, find_exposed)
     path = Path(__file__).parent / "www" / "jarvis-card.js"
     await hass.http.async_register_static_paths([StaticPathConfig(CARD_URL, str(path), False)])
     stamp = (await hass.async_add_executor_job(path.stat)).st_mtime_ns
@@ -59,8 +61,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     entry.runtime_data = runtime
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = runtime
     entry.async_on_unload(entry.add_update_listener(_options_updated))
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await _register_card(hass)
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     if not hass.services.has_service(DOMAIN, "analyze_weekplan"):
         async def analyze(call: ServiceCall):

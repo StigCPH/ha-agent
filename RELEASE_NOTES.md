@@ -1,3 +1,18 @@
+# v0.11.0
+
+Jarvis' TV canvas: a full-screen page Jarvis owns, for a TV.
+
+- /api/ha_agent/tv?key=<secret> shows the orb, which follows a live conversation
+  on the phone (mood and text), and up to four windows Jarvis opens and closes
+  with the new JarvisScreen tool.
+- Window kinds: camera (live picture, still images if the stream fails), value
+  (a device's value, big, with a curve of the last six hours that keeps updating)
+  and note (text Jarvis writes). New kinds can be added.
+- The TV needs no login: the secret key is in the diagnostic sensor "TV link".
+  Cameras go through Home Assistant's camera proxy with short-lived tokens;
+  values only for devices exposed to Assist.
+- The live card reports its mood and text as it changes, so other screens follow.
+
 # v0.10.1
 
 Manifest lists automation, logbook and recorder as after-dependencies (used by

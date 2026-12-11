@@ -1,11 +1,12 @@
 """Persistent school-plan preview."""
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from .const import ACTIVITY_SIGNAL, SIGNAL
+from homeassistant.const import EntityCategory
+from .const import ACTIVITY_SIGNAL, DOMAIN, SIGNAL
 from .entity import HAEntity
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    async_add_entities([SchoolPlanSensor(entry), ConversationSensor(entry)])
+    async_add_entities([SchoolPlanSensor(entry), ConversationSensor(entry), TvLinkSensor(entry)])
 
 class SchoolPlanSensor(HAEntity, SensorEntity):
     _attr_name = "School plan"
@@ -42,3 +43,19 @@ class ConversationSensor(HAEntity, SensorEntity):
         self.async_on_remove(async_dispatcher_connect(
             self.hass, ACTIVITY_SIGNAL + self.entry.entry_id, self.async_write_ha_state,
         ))
+
+class TvLinkSensor(HAEntity, SensorEntity):
+    """The secret address of Jarvis' TV canvas, for setting up the TV app."""
+    _attr_name = "TV link"
+    _attr_icon = "mdi:television-guide"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_should_poll = False
+    def __init__(self, entry):
+        self._configure(entry, "tv_link")
+    @property
+    def native_value(self):
+        return "ready" if self.hass.data.get(DOMAIN + "_tv") else "starting"
+    @property
+    def extra_state_attributes(self):
+        canvas = self.hass.data.get(DOMAIN + "_tv")
+        return {"path": f"/api/ha_agent/tv?key={canvas.key}"} if canvas else {}

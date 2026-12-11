@@ -154,8 +154,11 @@ class JarvisCard extends HTMLElement {
     }
     const conversation = hass.states[this.config.entity];
     if (!conversation) return "idle";
+    const { answer, answered_at: at, live: liveMood, reported_at: reported } = conversation.attributes;
+    // A live conversation on another screen (the phone) reports its mood; follow it while fresh.
+    if (liveMood && liveMood !== "idle" && MOODS[liveMood] && reported
+        && (Date.now() - new Date(reported).getTime()) / 1000 < LIVE_IDLE_SECONDS) return liveMood;
     if (conversation.state === "thinking") return "thinking";
-    const { answer, answered_at: at } = conversation.attributes;
     if (answer && at) {
       const elapsed = (Date.now() - new Date(at).getTime()) / 1000;
       const speaking = Math.min(40, 1.5 + answer.length * 0.07);
@@ -303,6 +306,19 @@ class JarvisCard extends HTMLElement {
     if (live.channel?.readyState === "open") live.channel.send(JSON.stringify(event));
   }
 
+  _reportMood() {
+    // Other screens (the TV) follow this conversation: tell Home Assistant when the mood changes,
+    // and while speaking, the growing answer about once a second.
+    const live = this._live;
+    if (!live) return;
+    const now = Date.now();
+    const moodChanged = live.reportedMood !== live.mood;
+    const textChanged = live.reportedText !== `${live.question}|${live.answer}` && now - (live.reportedAt || 0) > 1000;
+    if (!moodChanged && !textChanged) return;
+    Object.assign(live, { reportedMood: live.mood, reportedText: `${live.question}|${live.answer}`, reportedAt: now });
+    this._report(live.mood, live.question === "…" ? null : live.question, live.answer);
+  }
+
   _report(state, question, answer) {
     this._hass.callWS({ type: "ha_agent/live/report", state, question: question || null, answer: answer || null }).catch(() => {});
   }
@@ -380,6 +396,7 @@ class JarvisCard extends HTMLElement {
 
   _render() {
     this._applyVolume();
+    this._reportMood();
     const conversation = this._hass.states[this.config.entity];
     const live = this._live;
     const attrs = live ? { question: live.question, answer: live.answer } : conversation ? conversation.attributes : {};
@@ -390,7 +407,8 @@ class JarvisCard extends HTMLElement {
     status.textContent = live ? `Live · ${live.status}` : conversation ? MOODS[mood].label : `Mangler ${this.config.entity}`;
     status.style.color = `rgb(${MOODS[mood].color.join(",")})`;
     const age = attrs.answered_at ? (Date.now() - new Date(attrs.answered_at).getTime()) / 1000 : Infinity;
-    const showAnswer = Boolean(live) || mood === "thinking" || age < ANSWER_SECONDS;
+    const mirrored = !live && conversation && conversation.attributes.live && mood !== "idle";
+    const showAnswer = Boolean(live) || mirrored || mood === "thinking" || age < ANSWER_SECONDS;
     this._el(".question").textContent = attrs.question ? `“${attrs.question}”` : "";
     const answer = this._el(".answer");
     const answerText = mood === "thinking" && !attrs.answer ? "…" : attrs.answer || "";
