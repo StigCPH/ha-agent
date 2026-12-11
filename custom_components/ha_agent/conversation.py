@@ -1,12 +1,61 @@
-"""HA as a reusable, tool-free conversation agent."""
+"""HA as a conversation agent; optionally controls Home Assistant through its own Assist API."""
+import json
+
 from homeassistant.components import conversation
-from homeassistant.helpers import intent
+from homeassistant.const import CONF_LLM_HASS_API
+from homeassistant.helpers import intent, llm
+from voluptuous_openapi import convert
+
 from .auth import AuthenticationError
 from .client import ProviderError
+from .const import DOMAIN
 from .entity import HAEntity
+
+MAX_TOOL_ROUNDS = 10
+HISTORY_TURNS = 10
 
 async def async_setup_entry(hass, entry, async_add_entities):
     async_add_entities([HAConversation(entry)])
+
+def format_tools(llm_api):
+    """Home Assistant's Assist tools in the Responses function-tool shape."""
+    if llm_api is None:
+        return []
+    return [{
+        "type": "function", "name": tool.name, "description": tool.description or "",
+        "parameters": convert(tool.parameters, custom_serializer=llm_api.custom_serializer),
+        "strict": False,
+    } for tool in llm_api.tools]
+
+def to_input(content, language):
+    """Convert the chat log to Responses input items, keeping recent turns only.
+
+    A cut is made only before a user message, so a tool call is never separated
+    from its result.
+    """
+    content = list(content)
+    system = [c for c in content[:1] if c.role == "system"]
+    rest = content[len(system):]
+    users = [i for i, c in enumerate(rest) if c.role == "user"]
+    if len(users) > HISTORY_TURNS:
+        rest = rest[users[-HISTORY_TURNS]:]
+    items = [{"type": "message", "role": "developer", "content": c.content} for c in system if c.content]
+    items.append({"type": "message", "role": "developer",
+                  "content": "Respond in the user's language: " + (language or "da")})
+    for c in rest:
+        if c.role == "tool_result":
+            items.append({"type": "function_call_output", "call_id": c.tool_call_id,
+                          "output": json.dumps(c.tool_result, ensure_ascii=False, default=str)})
+            continue
+        if c.role == "assistant" and c.tool_calls and isinstance(c.native, list):
+            items.extend(c.native)
+        if c.role in ("user", "assistant") and c.content:
+            items.append({"type": "message", "role": c.role, "content": c.content})
+        if c.role == "assistant" and c.tool_calls:
+            items.extend({"type": "function_call", "call_id": call.id, "name": call.tool_name,
+                          "arguments": json.dumps(call.tool_args, ensure_ascii=False, default=str)}
+                         for call in c.tool_calls)
+    return items
 
 class HAConversation(HAEntity, conversation.ConversationEntity):
     _attr_name = None
@@ -14,19 +63,39 @@ class HAConversation(HAEntity, conversation.ConversationEntity):
 
     def __init__(self, entry):
         self._configure(entry, "conversation")
+        if entry.options.get(CONF_LLM_HASS_API):
+            self._attr_supported_features = conversation.ConversationEntityFeature.CONTROL
 
     async def _async_handle_message(self, user_input, chat_log):
-        messages = [{"role": item.role, "content": item.content}
-                    for item in chat_log.content if item.role in ("user", "assistant") and item.content]
-        messages = [{"role": "developer", "content": "Respond in the user's language: " + user_input.language}] + messages[-20:]
-        response = intent.IntentResponse(language=user_input.language)
         try:
-            reply = await self.runtime.client.generate(messages)
-            text = reply["data"]
-            chat_log.async_add_assistant_content_without_tools(
-                conversation.AssistantContent(agent_id=self.entity_id, content=text),
+            await chat_log.async_provide_llm_data(
+                user_input.as_llm_context(DOMAIN), self.entry.options.get(CONF_LLM_HASS_API) or None,
+                None, user_input.extra_system_prompt,
             )
+        except conversation.ConverseError as error:
+            return error.as_conversation_result()
+        tools = format_tools(chat_log.llm_api)
+        response = intent.IntentResponse(language=user_input.language)
+        text = ""
+        try:
+            for _round in range(MAX_TOOL_ROUNDS):
+                reply = await self.runtime.client.respond(to_input(chat_log.content, user_input.language), tools)
+                calls = [llm.ToolInput(id=c["id"], tool_name=c["name"], tool_args=c["arguments"])
+                         for c in reply["calls"]]
+                text = reply["text"]
+                async for _result in chat_log.async_add_assistant_content(conversation.AssistantContent(
+                    agent_id=self.entity_id, content=text or None, tool_calls=calls or None,
+                    native=reply["reasoning"] or None,
+                )):
+                    pass
+                if not calls:
+                    break
+            else:
+                raise ProviderError("The agent used too many tool rounds; stopped")
             response.async_set_speech(text)
         except (AuthenticationError, ProviderError, ValueError) as error:
             response.async_set_error(intent.IntentResponseErrorCode.UNKNOWN, str(error))
-        return conversation.ConversationResult(response=response, conversation_id=chat_log.conversation_id)
+        return conversation.ConversationResult(
+            response=response, conversation_id=chat_log.conversation_id,
+            continue_conversation=chat_log.continue_conversation,
+        )

@@ -1,4 +1,4 @@
-"""Bounded, tool-free calls to a Foundry agent's own endpoint."""
+"""Bounded calls to a Foundry agent's own endpoint. Only Assist tools offered by HA are accepted."""
 import json
 from urllib.parse import quote, urlsplit
 
@@ -66,6 +66,47 @@ def parse_response(data, structured):
         value = text
     return {"data": value, "response_id": data.get("id"), "usage": data.get("usage", {})}
 
+MAX_TURN_CHARS = 250000
+
+def make_turn_request(items, tools):
+    """A conversation turn; tools are Home Assistant's own Assist API tools."""
+    body = {"input": list(items), "max_output_tokens": 6000, "store": True}
+    if tools:
+        body["input"] = [{"type": "additional_tools", "role": "developer", "tools": list(tools)}, *body["input"]]
+        body["tool_choice"] = "auto"
+    return body
+
+def parse_turn(data, tool_names):
+    """Text and requested Assist tool calls. Unknown tools are refused, never executed."""
+    if data.get("status") != "completed":
+        raise ProviderError("Foundry did not complete this response; it was not retried")
+    outputs = data.get("output", [])
+    if any(o.get("type") not in ("message", "reasoning", "function_call") for o in outputs):
+        raise ProviderError("The agent requested an unsupported action; nothing was executed")
+    calls = []
+    for output in outputs:
+        if output.get("type") != "function_call":
+            continue
+        if output.get("name") not in tool_names or not output.get("call_id"):
+            raise ProviderError("The agent requested an unknown tool; nothing was executed")
+        try:
+            arguments = json.loads(output.get("arguments") or "{}")
+        except (ValueError, TypeError) as error:
+            raise ProviderError("Foundry returned invalid tool arguments; nothing was executed") from error
+        if not isinstance(arguments, dict):
+            raise ProviderError("Foundry returned invalid tool arguments; nothing was executed")
+        calls.append({"id": output["call_id"], "name": output["name"], "arguments": arguments})
+    text = "".join(
+        block.get("text", "") for output in outputs if output.get("type") == "message"
+        for block in output.get("content", []) if block.get("type") == "output_text"
+    )
+    if not calls and not text.strip():
+        raise ProviderError("Foundry returned no answer")
+    reasoning = [{"type": "reasoning", "id": o["id"], "summary": o.get("summary", [])}
+                 for o in outputs if o.get("type") == "reasoning" and o.get("id")]
+    return {"text": text, "calls": calls, "reasoning": reasoning,
+            "response_id": data.get("id"), "usage": data.get("usage", {})}
+
 class FoundryClient:
     def __init__(self, session, tokens, endpoint, agent):
         self.session, self.tokens = session, tokens
@@ -78,10 +119,20 @@ class FoundryClient:
     async def generate(self, messages, structure=None):
         if sum(len(str(m.get("content", ""))) for m in messages) > 60000:
             raise ValueError("The task is too large")
+        return parse_response(await self._post(make_request(messages, structure)), structure is not None)
+
+    async def respond(self, items, tools):
+        """One model round of a conversation turn that may request Assist tools."""
+        body = make_turn_request(items, tools)
+        if len(json.dumps(body, ensure_ascii=False)) > MAX_TURN_CHARS:
+            raise ValueError("The conversation is too large; expose fewer entities to Assist")
+        return parse_turn(await self._post(body), {tool["name"] for tool in tools})
+
+    async def _post(self, body):
         token = await self.tokens.token()
         try:
             async with self.session.post(
-                self.url, json=make_request(messages, structure),
+                self.url, json=body,
                 headers={"Authorization": "Bearer " + token,
                          "Foundry-Features": "AgentEndpoints=V1Preview"},
                 timeout=aiohttp.ClientTimeout(total=120), allow_redirects=False,
@@ -93,4 +144,4 @@ class FoundryClient:
                 data = await response.json()
         except (aiohttp.ClientError, TimeoutError) as error:
             raise ProviderError("Foundry connection interrupted; delivery is uncertain and the call was not retried") from error
-        return parse_response(data, structure is not None)
+        return data

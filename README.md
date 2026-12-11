@@ -3,7 +3,7 @@
 A Microsoft Foundry connection for Home Assistant with three entry points:
 
 - A reusable **AI Task** entity for text and structured-data tasks.
-- A **conversation** entity for tool-free assistance.
+- A **conversation** entity, optionally with Home Assistant control through Assist.
 - Evidence-checked **school plan previews** from an existing Aula sensor.
 
 The Foundry agent, Entra application and certificate can all be named **HA**.
@@ -19,9 +19,7 @@ and a confidence flag. It does not infer homework from classroom reading alone.
 Lunch, water bottles, trip bags and library books are included when supported by
 the source. Related packing items are grouped for the same trip.
 
-This version previews results only. It does not create reminders, calendar events
-or notifications, and does not expose device-control tools to the agent.
-Generic AI Task and conversation calls remain available for other supplied tasks.
+School-plan previews do not create reminders, calendar events or notifications.
 
 ## Installation
 
@@ -63,8 +61,17 @@ and uncertainty guard. It does not send reminders.
 
 Select the **HA AI Task** entity in `ai_task.generate_data` actions, or select the
 **HA** conversation entity in Assist. Structured AI Task results use the requested
-schema. This release accepts text only; attachments and device-control tools are
-not enabled. The agent has access only to the context supplied with the request.
+schema. AI Task accepts text only and has no device-control tools.
+
+## Controlling Home Assistant
+
+Turn on **Control Home Assistant** under the integration's options (off by default).
+The conversation agent then gets Home Assistant's Assist API: the exposed entities
+and the built-in tools such as turning devices on and off. It sees and controls
+only entities exposed to Assist (Settings > Voice assistants > Expose), so keep
+that list short: every exposed entity is sent with each request. Only tools that
+Home Assistant offered are accepted; any other tool call is refused and nothing is
+executed. A turn stops after 10 tool rounds.
 
 ## Credentials and maintenance
 

@@ -4,14 +4,15 @@ import aiohttp
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.core import callback
-from homeassistant.helpers import selector
+from homeassistant.const import CONF_LLM_HASS_API
+from homeassistant.helpers import llm, selector
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .auth import AuthenticationError, CertificateIdentity, TokenProvider
 from .client import project_url, FoundryClient
 from .const import *
 
-def schema(defaults=None, connection=True):
+def schema(defaults=None, connection=True, apis=None):
     defaults = defaults or {}
     fields = {}
     if connection:
@@ -26,6 +27,12 @@ def schema(defaults=None, connection=True):
     fields[key] = selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor"))
     fields[vol.Required("week_offset", default=defaults.get("week_offset", 1))] = vol.In([0, 1])
     fields[vol.Required(CONF_AUTO, default=defaults.get(CONF_AUTO, False))] = bool
+    if apis is not None:
+        valid = {api["value"] for api in apis}
+        chosen = [api for api in defaults.get(CONF_LLM_HASS_API) or [] if api in valid]
+        fields[vol.Optional(CONF_LLM_HASS_API, default=chosen)] = selector.SelectSelector(
+            selector.SelectSelectorConfig(options=apis, multiple=True),
+        )
     return vol.Schema(fields)
 
 class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -95,6 +102,7 @@ class OptionsFlow(config_entries.OptionsFlow):
     async def async_step_init(self, user_input=None):
         if user_input is not None:
             return self.async_create_entry(title="", data=user_input)
+        apis = [selector.SelectOptionDict(label=api.name, value=api.id) for api in llm.async_get_apis(self.hass)]
         return self.async_show_form(
-            step_id="init", data_schema=schema({**self.config_entry.data, **self.config_entry.options}, False),
+            step_id="init", data_schema=schema({**self.config_entry.data, **self.config_entry.options}, False, apis),
         )

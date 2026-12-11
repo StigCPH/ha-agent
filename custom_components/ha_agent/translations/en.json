@@ -46,12 +46,13 @@
   "options": {
     "step": {
       "init": {
-        "title": "School plan preview",
-        "description": "Previews do not schedule or send reminders. Automatic analysis is disabled by default.",
+        "title": "HA options",
+        "description": "Control Home Assistant lets the conversation agent use Assist tools on exposed entities only. School-plan previews do not schedule or send reminders; automatic analysis is disabled by default.",
         "data": {
           "source_entity": "School plan source",
           "week_offset": "Week (0 = current, 1 = next)",
-          "auto_analyze": "Analyze when the source changes"
+          "auto_analyze": "Analyze when the source changes",
+          "llm_hass_api": "Control Home Assistant"
         }
       }
     }
