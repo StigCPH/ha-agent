@@ -1,3 +1,9 @@
+# v0.12.4
+
+- The orb moves by time, not by frames: a 120 Hz phone no longer spins it
+  several times faster than the TV, and it is a little calmer everywhere.
+- On the TV the orb follows the loudness of Jarvis' voice while he speaks.
+
 # v0.12.3
 
 - TV mode falls back to the phone's speaker, with a reason, when the phone cannot

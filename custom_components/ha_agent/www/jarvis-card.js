@@ -22,6 +22,7 @@ const VERSION = (() => {
   }
 })();
 const LIVE_IDLE_SECONDS = 90;
+const MOTION = 0.6; // pace of the orb, as a share of the old 60-frames-a-second speed
 
 // Wait until a peer connection has found its addresses (no trickle; same home network).
 function iceGathered(pc) {
@@ -556,11 +557,20 @@ class JarvisCard extends HTMLElement {
       this._render();
       this._el(".clock").textContent = new Date().toLocaleTimeString("da-DK", { hour: "2-digit", minute: "2-digit" });
     }
+    // Movement follows time, not frames, so a 120 Hz phone and a 46 Hz TV turn alike.
+    const frames = Math.min(4, ((time - (this._lastFrame || time)) / 1000) * 60 * MOTION);
+    this._lastFrame = time;
+    this._step = frames;
+    const ease = 1 - Math.pow(0.93, frames / MOTION);
     const mood = MOODS[this._moodName || "idle"];
-    for (let i = 0; i < 3; i++) this._color[i] += (mood.color[i] - this._color[i]) * 0.07;
-    const level = this._live ? Math.max(this._live.inLevel ? this._live.inLevel() : 0, this._live.outLevel ? this._live.outLevel() : 0) : 0;
-    this._energy += (mood.energy + level * 0.8 - this._energy) * 0.07;
-    this._spin += 0.004 + this._energy * 0.02;
+    for (let i = 0; i < 3; i++) this._color[i] += (mood.color[i] - this._color[i]) * ease;
+    const live = this._live;
+    // A screen that only shows the conversation (the TV) can hand in the level of the voice it plays.
+    const level = live
+      ? Math.max(live.inLevel ? live.inLevel() : 0, live.outLevel ? live.outLevel() : 0)
+      : this.voiceLevel ? this.voiceLevel() : 0;
+    this._energy += (mood.energy + level * 0.8 - this._energy) * ease;
+    this._spin += (0.004 + this._energy * 0.02) * frames;
     if (this._moodName === "listening" && (!this._lastRipple || time - this._lastRipple > 700)) {
       this._lastRipple = time;
       this._ripples.push({ born: time });
@@ -645,7 +655,7 @@ class JarvisCard extends HTMLElement {
 
     // Orbiting particles.
     this._particles.forEach((p) => {
-      p.angle += p.speed * (1 + e * 4);
+      p.angle += p.speed * (1 + e * 4) * (this._step || 1);
       const wobble = Math.sin(t + p.phase) * 0.08;
       const dist = r * (p.radius + wobble);
       ctx.fillStyle = rgba(0.25 + 0.5 * Math.abs(Math.sin(t * 0.8 + p.phase)));

@@ -60,6 +60,7 @@
     card.setConfig({ full_height: false, tap_action: { action: "none" }, mode: "assist", name: "JARVIS", display: true });
     document.getElementById("orb").appendChild(card);
     card.hass = hassFrom(conversation);
+    card.voiceLevel = voiceLevel;
   }
 
   function cameraWindow(entry) {
@@ -155,6 +156,27 @@
   voice.autoplay = true;
   document.body.appendChild(voice);
   let call = null;
+  let voiceLevel = null;
+  let audioContext = null;
+
+  // How loud Jarvis' voice is right now (0-1), so the orb moves with it.
+  function meter(stream) {
+    try {
+      audioContext = audioContext || new AudioContext();
+      const analyser = audioContext.createAnalyser();
+      analyser.fftSize = 512;
+      audioContext.createMediaStreamSource(stream).connect(analyser);
+      const data = new Uint8Array(analyser.fftSize);
+      return () => {
+        analyser.getByteTimeDomainData(data);
+        let sum = 0;
+        for (let i = 0; i < data.length; i++) sum += Math.pow((data[i] - 128) / 128, 2);
+        return Math.min(1, Math.sqrt(sum / data.length) * 4);
+      };
+    } catch (error) {
+      return null;
+    }
+  }
 
   function gathered(pc) {
     return new Promise((resolve) => {
@@ -175,6 +197,8 @@
       voice.srcObject = stream;
       const playing = voice.play();
       if (playing) playing.catch(() => {});
+      voiceLevel = meter(stream);
+      if (card) card.voiceLevel = voiceLevel;
     };
     // A 2019 TV browser only knows the old "addstream" event.
     if ("ontrack" in pc) pc.ontrack = (event) => play(event.streams[0] || new MediaStream([event.track]));
