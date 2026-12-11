@@ -127,3 +127,51 @@ async def test_without_control_option_no_tools_are_offered():
     result = await entity(client, {})._async_handle_message(user_input, chat_log)
     assert chat_log.provided_api is None and client.requests[0][1] == []
     assert result.response.speech["plain"]["speech"] == "Hej"
+
+from custom_components.ha_agent.select import DEVICE, speaker_names
+
+def test_speaker_names_lists_enabled_sonos_players_by_room():
+    entities = [
+        NS(domain="media_player", platform="sonos", disabled_by=None, device_id="d1", name=None, original_name=None, entity_id="media_player.sonos_arc"),
+        NS(domain="media_player", platform="sonos", disabled_by="user", device_id=None, name="Off", original_name=None, entity_id="media_player.off"),
+        NS(domain="media_player", platform="cast", disabled_by=None, device_id=None, name="Cast", original_name=None, entity_id="media_player.cast"),
+        NS(domain="media_player", platform="sonos", disabled_by=None, device_id=None, name=DEVICE, original_name=None, entity_id="media_player.phone_named"),
+    ]
+    devices = {"d1": NS(name_by_user=None, name="TV Stue")}
+    assert speaker_names(entities, devices) == {
+        "TV Stue": "media_player.sonos_arc", f"{DEVICE} (media_player.phone_named)": "media_player.phone_named"}
+
+class FakeServices:
+    def __init__(self, fail=False):
+        self.calls, self.fail = [], fail
+    async def async_call(self, domain, service, data, blocking, context):
+        if self.fail:
+            from homeassistant.exceptions import HomeAssistantError
+            raise HomeAssistantError("offline")
+        self.calls.append((domain, service, data))
+
+def routed(client, services):
+    conversation = entity(client, {})
+    conversation.runtime.reply_speaker = NS(target=lambda: ("TV Stue", "media_player.sonos_arc"))
+    conversation.hass = NS(services=services, states=NS(async_entity_ids=lambda domain: ["tts.piper"]))
+    return conversation
+
+@pytest.mark.asyncio
+async def test_reply_is_announced_on_the_chosen_speaker(monkeypatch):
+    from custom_components.ha_agent import conversation as module
+    monkeypatch.setattr(module.tts, "generate_media_source_id", lambda hass, text, engine: f"media-source://tts/{engine}?message={text}")
+    services = FakeServices()
+    user_input = NS(language="da", extra_system_prompt=None, as_llm_context=lambda domain: NS(domain=domain))
+    result = await routed(FakeClient([completed(say("Lampen er slukket."))]), services)._async_handle_message(user_input, FakeChatLog([]))
+    (domain, service, data), = services.calls
+    assert (domain, service, data["entity_id"], data["announce"]) == ("media_player", "play_media", "media_player.sonos_arc", True)
+    assert data["media_content_id"] == "media-source://tts/tts.piper?message=Lampen er slukket."
+    assert result.response.speech["plain"]["speech"] == "Svaret afspilles i TV Stue."
+
+@pytest.mark.asyncio
+async def test_reply_falls_back_to_the_asking_device_when_the_speaker_fails(monkeypatch):
+    from custom_components.ha_agent import conversation as module
+    monkeypatch.setattr(module.tts, "generate_media_source_id", lambda hass, text, engine: "media-source://tts/x")
+    user_input = NS(language="da", extra_system_prompt=None, as_llm_context=lambda domain: NS(domain=domain))
+    result = await routed(FakeClient([completed(say("Hej"))]), FakeServices(fail=True))._async_handle_message(user_input, FakeChatLog([]))
+    assert result.response.speech["plain"]["speech"] == "Hej"

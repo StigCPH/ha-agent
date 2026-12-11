@@ -73,6 +73,14 @@ that list short: every exposed entity is sent with each request. Only tools that
 Home Assistant offered are accepted; any other tool call is refused and nothing is
 executed. A turn stops after 10 tool rounds.
 
+## Reply speaker
+
+The **Reply speaker** select chooses where conversation replies are spoken.
+"Telefon" answers on the asking device. Choosing a Sonos speaker announces each
+reply there (a local Piper voice when installed, at 45 % volume) and tells the
+asking device only where it is playing, so a phone can be the microphone and a
+room the loudspeaker. The setting applies to every reply from this agent.
+
 ## Credentials and maintenance
 
 The local certificate's expiry is a real lifecycle limit. Rotate its certificate

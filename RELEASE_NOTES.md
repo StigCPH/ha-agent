@@ -1,4 +1,14 @@
-# v0.2.0
+# v0.3.0
+
+New **Reply speaker** select: choose where the conversation agent speaks its
+replies. "Telefon" (the default) answers on the asking device as before. Any
+enabled Sonos speaker announces the reply instead, using a local Piper voice
+when installed (otherwise the default text-to-speech) at 45 % volume, while the
+asking device only hears where the reply is playing. If the speaker cannot play
+it, the full reply is given on the asking device.
+
+## v0.2.0
+
 
 The conversation agent can control Home Assistant through its own Assist API.
 Turn on **Control Home Assistant** in the integration's options; it is off by

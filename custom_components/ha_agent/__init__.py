@@ -18,7 +18,7 @@ from .const import *
 from .runtime import Runtime
 
 _LOGGER = logging.getLogger(__name__)
-PLATFORMS = [Platform.AI_TASK, Platform.CONVERSATION, Platform.SENSOR, Platform.BUTTON]
+PLATFORMS = [Platform.AI_TASK, Platform.CONVERSATION, Platform.SENSOR, Platform.BUTTON, Platform.SELECT]
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     settings = {**entry.data, **entry.options}

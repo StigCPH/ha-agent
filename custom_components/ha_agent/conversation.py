@@ -1,8 +1,10 @@
 """HA as a conversation agent; optionally controls Home Assistant through its own Assist API."""
 import json
+import logging
 
-from homeassistant.components import conversation
+from homeassistant.components import conversation, tts
 from homeassistant.const import CONF_LLM_HASS_API
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import intent, llm
 import probatio
 
@@ -11,7 +13,9 @@ from .client import ProviderError
 from .const import DOMAIN
 from .entity import HAEntity
 
+_LOGGER = logging.getLogger(__name__)
 MAX_TOOL_ROUNDS = 10
+ANNOUNCE_VOLUME = 0.45
 HISTORY_TURNS = 10
 UNSUPPORTED_SCHEMA_KEYS = {"oneOf", "anyOf", "allOf", "enum", "not"}
 
@@ -32,6 +36,11 @@ def format_tools(llm_api):
         tools.append({"type": "function", "name": tool.name, "description": tool.description or "",
                       "parameters": schema, "strict": False})
     return tools
+
+def tts_engine(hass):
+    """A local Piper voice when installed, otherwise Home Assistant's default text-to-speech."""
+    engines = sorted(hass.states.async_entity_ids("tts"))
+    return next((e for e in engines if "piper" in e), None) or tts.async_default_engine(hass)
 
 def to_input(content, language):
     """Convert the chat log to Responses input items, keeping recent turns only.
@@ -98,10 +107,28 @@ class HAConversation(HAEntity, conversation.ConversationEntity):
                     break
             else:
                 raise ProviderError("The agent used too many tool rounds; stopped")
-            response.async_set_speech(text)
+            response.async_set_speech(await self._speak_elsewhere(text, user_input) or text)
         except (AuthenticationError, ProviderError, ValueError) as error:
             response.async_set_error(intent.IntentResponseErrorCode.UNKNOWN, str(error))
         return conversation.ConversationResult(
             response=response, conversation_id=chat_log.conversation_id,
             continue_conversation=chat_log.continue_conversation,
         )
+
+    async def _speak_elsewhere(self, text, user_input):
+        """Announce the reply on the chosen speaker; returns the short note for the asking device."""
+        chooser = getattr(self.runtime, "reply_speaker", None)
+        target = chooser.target() if chooser else None
+        if not target or not text:
+            return None
+        name, entity_id = target
+        try:
+            media = tts.generate_media_source_id(self.hass, text, engine=tts_engine(self.hass))
+            await self.hass.services.async_call("media_player", "play_media", {
+                "entity_id": entity_id, "media_content_id": media, "media_content_type": "music",
+                "announce": True, "extra": {"volume": ANNOUNCE_VOLUME},
+            }, blocking=True, context=getattr(user_input, "context", None))
+        except (HomeAssistantError, ValueError) as error:
+            _LOGGER.warning("Reply could not be played on %s: %s", entity_id, error)
+            return None
+        return f"Svaret afspilles i {name}." if (user_input.language or "da").startswith("da") else f"Playing the reply in {name}."

@@ -9,10 +9,14 @@
     "ai_task",
     "conversation"
   ],
+  "after_dependencies": [
+    "media_player",
+    "tts"
+  ],
   "documentation": "https://github.com/StigCPH/ha-agent",
   "integration_type": "service",
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/StigCPH/ha-agent/issues",
   "requirements": [],
-  "version": "0.2.0"
+  "version": "0.3.0"
 }
