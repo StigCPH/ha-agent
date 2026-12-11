@@ -16,7 +16,7 @@ from .entity import HAEntity
 
 _LOGGER = logging.getLogger(__name__)
 MAX_TOOL_ROUNDS = 10
-ANNOUNCE_VOLUME = 0.45
+ANNOUNCE_VOLUME = 0.6
 HISTORY_TURNS = 10
 UNSUPPORTED_SCHEMA_KEYS = {"oneOf", "anyOf", "allOf", "enum", "not"}
 
@@ -138,11 +138,13 @@ class HAConversation(HAEntity, conversation.ConversationEntity):
         if not target or not text:
             return None
         name, entity_id = target
+        volume = getattr(self.runtime, "reply_volume", None)
+        volume = volume.fraction() if volume else ANNOUNCE_VOLUME
         try:
             media = tts.generate_media_source_id(self.hass, text, engine=tts_engine(self.hass))
             await self.hass.services.async_call("media_player", "play_media", {
                 "entity_id": entity_id, "media_content_id": media, "media_content_type": "music",
-                "announce": True, "extra": {"volume": ANNOUNCE_VOLUME},
+                "announce": True, "extra": {"volume": volume},
             }, blocking=True, context=getattr(user_input, "context", None))
         except (HomeAssistantError, ValueError) as error:
             _LOGGER.warning("Reply could not be played on %s: %s", entity_id, error)

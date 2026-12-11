@@ -1,4 +1,10 @@
-# v0.4.0
+# v0.5.0
+
+New **Reply volume** number (10–100 %, default 60 %): how loud replies are
+announced on the chosen reply speaker. It was fixed at 45 %.
+
+## v0.4.0
+
 
 Jarvis card: an animated orb for a dashboard or TV, shipped with the
 integration and loaded in every dashboard automatically (`type:

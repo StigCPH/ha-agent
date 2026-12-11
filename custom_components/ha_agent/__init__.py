@@ -22,7 +22,7 @@ from .const import *
 from .runtime import Runtime
 
 _LOGGER = logging.getLogger(__name__)
-PLATFORMS = [Platform.AI_TASK, Platform.CONVERSATION, Platform.SENSOR, Platform.BUTTON, Platform.SELECT]
+PLATFORMS = [Platform.AI_TASK, Platform.CONVERSATION, Platform.SENSOR, Platform.BUTTON, Platform.SELECT, Platform.NUMBER]
 
 async def _register_card(hass):
     """Serve the Jarvis dashboard card from this integration and load it in every dashboard."""
