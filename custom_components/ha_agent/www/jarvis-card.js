@@ -1,7 +1,8 @@
 // Jarvis dashboard card: an animated orb that follows what the HA conversation agent is doing.
 // Config: entity (default sensor.ha_conversation), optional satellite (assist_satellite.*),
 // optional speaker (default select.ha_reply_speaker), optional name (default "JARVIS"),
-// full_height (default true: fills the screen below the header, for a panel view).
+// full_height (default true: fills the screen below the header, for a panel view),
+// tap_action (default: open Assist and start listening; pipeline_id picks a pipeline).
 
 const MOODS = {
   idle:      { color: [56, 189, 248],  energy: 0.18, label: "Venter" },
@@ -72,12 +73,16 @@ class JarvisCard extends HTMLElement {
         .question { font-size: clamp(13px, 1.4vw, 24px); opacity: 0.55; margin-bottom: 0.6em; }
         .answer { font-size: clamp(16px, 2.2vw, 38px); font-weight: 300; line-height: 1.35;
           max-height: 6.8em; overflow: hidden; text-shadow: 0 0 18px rgba(56, 189, 248, 0.35); }
+        canvas { cursor: pointer; }
+        .hint { position: absolute; left: 0; right: 0; bottom: 6%; text-align: center; pointer-events: none;
+          font-size: clamp(11px, 1.1vw, 18px); letter-spacing: 0.2em; opacity: 0.35; transition: opacity 1.2s; }
         .where { margin-top: 0.7em; font-size: clamp(11px, 1.1vw, 18px); opacity: 0.45; letter-spacing: 0.15em; }
       </style>
       <ha-card>
         <canvas></canvas>
         <div class="top"><div class="name"></div><div class="status"></div></div>
         <div class="clock"></div>
+        <div class="hint">Tryk på kuglen for at tale</div>
         <div class="bottom"><div class="question"></div><div class="answer"></div><div class="where"></div></div>
       </ha-card>`;
     this._el = (selector) => root.querySelector(selector);
@@ -86,6 +91,7 @@ class JarvisCard extends HTMLElement {
     this._ctx = this._canvas.getContext("2d");
     this._resize = new ResizeObserver(() => this._fit());
     this._resize.observe(this._el("ha-card"));
+    this._canvas.addEventListener("click", () => this._tap());
     this._particles = Array.from({ length: 70 }, () => ({
       angle: Math.random() * Math.PI * 2,
       radius: 1.25 + Math.random() * 1.6,
@@ -130,6 +136,20 @@ class JarvisCard extends HTMLElement {
     return "idle";
   }
 
+  _tap() {
+    const action = this.config.tap_action || {
+      action: "assist",
+      start_listening: true,
+      ...(this.config.pipeline_id ? { pipeline_id: this.config.pipeline_id } : {}),
+    };
+    this._ripples.push({ born: performance.now() });
+    this.dispatchEvent(new CustomEvent("hass-action", {
+      bubbles: true,
+      composed: true,
+      detail: { config: { tap_action: action }, action: "tap" },
+    }));
+  }
+
   _render() {
     const conversation = this._hass.states[this.config.entity];
     const attrs = conversation ? conversation.attributes : {};
@@ -146,6 +166,7 @@ class JarvisCard extends HTMLElement {
     const speaker = attrs.speaker || this._hass.states[this.config.speaker]?.state;
     this._el(".where").textContent = speaker && speaker !== "Telefon" ? `🔊 ${speaker}` : "";
     this._el(".bottom").style.opacity = showAnswer ? 1 : 0;
+    this._el(".hint").style.opacity = showAnswer || this.config.tap_action?.action === "none" ? 0 : 0.35;
   }
 
   _tick(time) {

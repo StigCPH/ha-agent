@@ -93,7 +93,10 @@ entity: sensor.ha_conversation   # default
 satellite: assist_satellite.x     # optional: shows "listening"
 speaker: select.ha_reply_speaker  # default
 name: JARVIS                      # default
+pipeline_id: 01abc...             # optional: tapping the orb talks to this pipeline
 ```
+
+Tapping the orb opens Assist and starts listening.
 
 The card shows idle, thinking and speaking from the **Conversation** sensor,
 and listening only when a voice satellite is set.

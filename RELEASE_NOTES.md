@@ -1,4 +1,11 @@
-# v0.5.0
+# v0.6.0
+
+Tap the Jarvis orb to talk: it opens Assist with the preferred pipeline and
+starts listening (`pipeline_id` picks another; `tap_action` replaces it, and
+`tap_action: {action: none}` turns it off for a TV). A hint under the orb says so.
+
+## v0.5.0
+
 
 New **Reply volume** number (10–100 %, default 60 %): how loud replies are
 announced on the chosen reply speaker. It was fixed at 45 %.
