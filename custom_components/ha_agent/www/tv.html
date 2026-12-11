@@ -7,13 +7,22 @@
 <style>
   html, body { margin: 0; height: 100%; background: #04070d; overflow: hidden; cursor: none;
     font-family: "Segoe UI", Roboto, system-ui, sans-serif; color: #e6f6ff; }
-  #stage { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: flex; }
-  #windows { flex: 0 0 0; display: grid; grid-gap: 1.2vh; padding: 0; transition: flex-basis 0.8s ease, padding 0.8s; }
-  #stage.has-windows #windows { flex-basis: 74%; padding: 2vh 0 2vh 2vh; box-sizing: border-box; }
+  #stage { position: absolute; top: 0; right: 0; bottom: 0; left: 0; }
+  #windows { position: absolute; top: 0; right: 0; bottom: 15vh; left: 0; display: none; grid-gap: 1.6vh;
+    padding: 3vh 3vw 2vh; box-sizing: border-box; }
+  #stage.has-windows #windows { display: grid; }
   #windows.n1 { grid-template: 1fr / 1fr; }
   #windows.n2 { grid-template: 1fr 1fr / 1fr; }
   #windows.n3, #windows.n4 { grid-template: 1fr 1fr / 1fr 1fr; }
-  #orb { flex: 1 1 auto; position: relative; min-width: 0; }
+  #orb { position: absolute; top: 0; right: 0; bottom: 0; left: 0; transition: all 0.8s ease; }
+  #stage.has-windows #orb { top: auto; left: auto; right: 1.5vw; bottom: 0.5vh; width: 14vh; height: 14vh; }
+  #bar { position: absolute; left: 0; right: 0; bottom: 0; height: 15vh; display: none; align-items: center;
+    padding: 0 20vh 0 3vw; box-sizing: border-box; border-top: 1px solid rgba(125, 211, 252, 0.16); }
+  #stage.has-windows #bar { display: flex; }
+  #status { width: 9vw; font-size: 1.9vh; letter-spacing: 0.3em; color: #38bdf8; flex: 0 0 auto; }
+  #status.listening { color: #34d399; }
+  #status.thinking { color: #a78bfa; }
+  #subtitle { flex: 1 1 auto; font-size: 3.2vh; font-weight: 300; line-height: 1.3; max-height: 8.4vh; overflow: hidden; }
   #orb jarvis-card { position: absolute; top: 0; right: 0; bottom: 0; left: 0; }
   .window { position: relative; background: #000; border-radius: 1.2vh; overflow: hidden; min-height: 0;
     box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35), 0 0 3vh rgba(56, 189, 248, 0.15); animation: open 0.6s ease; }
@@ -30,12 +39,56 @@
   .value .range { position: absolute; right: 3%; bottom: 1.5%; font-size: 1.6vh; opacity: 0.45; }
   .note .text { position: absolute; top: 7vh; right: 3vh; bottom: 3vh; left: 3vh; font-size: 3.2vh; line-height: 1.4; font-weight: 300;
     white-space: pre-wrap; overflow: hidden; }
+  .window.picture, .window.article, .window.gallery { background: none; box-shadow: none; overflow: visible; }
+  .picture .title, .article > .title, .gallery > .title { display: none; }
+  .pic { display: flex; height: 100%; }
+  .pic .frame { flex: 3 1 0; border-radius: 1.4vh; overflow: hidden; background: #0b1a2e; position: relative;
+    box-shadow: 0 0 0 1px rgba(125, 211, 252, 0.2); }
+  .pic .frame img, .gal img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .pic .side { flex: 2 1 0; padding: 0 1vw 0 4vw; display: flex; flex-direction: column; justify-content: center; }
+  .pic h1 { font-size: 6vh; font-weight: 300; margin: 0 0 3vh; }
+  .pic .point { font-size: 3.4vh; margin: 1.3vh 0; opacity: 0.45; transition: opacity 0.5s, color 0.5s; }
+  .pic .point.on { opacity: 1; color: #7dd3fc; }
+  .pic .lead { font-size: 2.8vh; font-weight: 300; line-height: 1.45; opacity: 0.85; }
+  .credit { position: absolute; left: 1.2vh; bottom: 1vh; font-size: 1.5vh; opacity: 0.7;
+    background: rgba(4, 7, 13, 0.6); padding: 0.3vh 0.8vh; border-radius: 0.5vh; }
+  .art { height: 100%; background: #f8fafc; color: #0f172a; border-radius: 1.4vh; overflow: hidden; position: relative; }
+  .art .url { background: #e2e8f0; color: #475569; font-size: 1.8vh; padding: 1vh 2vh; }
+  .art .body { display: flex; padding: 3vh 3vw; height: 100%; box-sizing: border-box; }
+  .art .words { flex: 2 1 0; font-size: 2.9vh; line-height: 1.6; color: #334155; overflow: hidden; }
+  .art h1 { font-family: Georgia, serif; font-weight: 400; font-size: 5vh; color: #0f172a; margin: 0 0 2vh; }
+  .art mark { background: #fde68a; color: #0f172a; }
+  .art .img { flex: 1 1 0; margin-left: 3vw; max-height: 60vh; border-radius: 1vh; overflow: hidden; }
+  .art .img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .gal { display: grid; height: 100%; grid-gap: 1.6vh; grid-template-columns: 2fr 1fr 1fr; grid-template-rows: 1fr 1fr; }
+  .gal .cell { position: relative; border-radius: 1.2vh; overflow: hidden; background: #0b1a2e; }
+  .gal .cell:first-child { grid-row: span 2; }
+  .gal.n1 { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+  .gal.n2 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr; }
+  .gal.n2 .cell:first-child, .gal.n1 .cell:first-child { grid-row: auto; }
+  .gal.n3 { grid-template-columns: 2fr 1fr; }
+  .gal.n4 .cell:last-child { grid-column: span 2; }
+  #switcher { position: absolute; top: 0; right: 0; bottom: 15vh; left: 0; display: none; flex-direction: column;
+    align-items: center; justify-content: center; background: rgba(4, 7, 13, 0.82); }
+  #switcher.open { display: flex; }
+  #switcher .label { font-size: 1.9vh; letter-spacing: 0.35em; opacity: 0.7; margin-bottom: 4vh; }
+  #switcher .row { display: flex; }
+  #switcher .item { width: 15vw; margin: 0 1vw; opacity: 0.6; transition: transform 0.3s, opacity 0.3s; }
+  #switcher .item.on { opacity: 1; transform: scale(1.12); }
+  #switcher .thumb { height: 17vh; border-radius: 1.2vh; background: #0b1a2e center / cover no-repeat;
+    box-shadow: 0 0 0 1px rgba(125, 211, 252, 0.25); display: flex; align-items: center; justify-content: center;
+    font-size: 6vh; font-weight: 200; }
+  #switcher .item.on .thumb { box-shadow: 0 0 0 0.35vh #7dd3fc, 0 0 4vh rgba(56, 189, 248, 0.45); }
+  #switcher .name { font-size: 2.2vh; margin-top: 1.4vh; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #switcher .hint { font-size: 2vh; opacity: 0.6; margin-top: 5vh; }
   @keyframes open { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: none; } }
   #lost { position: absolute; right: 2vh; bottom: 2vh; font-size: 1.8vh; opacity: 0; transition: opacity 1s; }
 </style>
 </head>
 <body>
-<div id="stage"><div id="windows"></div><div id="orb"></div></div>
+<div id="stage"><div id="windows"></div><div id="bar"><div id="status"></div><div id="subtitle"></div></div>
+  <div id="switcher"><div class="label">ÅBNE TING</div><div class="row"></div>
+    <div class="hint">◀ ▶ vælger · OK åbner · tilbage-knappen lukker</div></div><div id="orb"></div></div>
 <div id="lost">Forbinder igen …</div>
 <script>
   const key = new URLSearchParams(location.search).get("key") || "";
@@ -116,6 +169,59 @@
     entry.update = (win) => { entry.box.querySelector(".text").textContent = win.text || ""; };
   }
 
+  function esc(text) {
+    const div = document.createElement("div");
+    div.textContent = text == null ? "" : String(text);
+    return div.innerHTML;
+  }
+
+  function pictureWindow(entry) {
+    entry.update = (win) => {
+      const page = win.page || {};
+      const points = win.points || [];
+      const side = points.length
+        ? points.map((p, i) => `<div class="point${win.focus === i + 1 ? " on" : ""}">${i + 1} · ${esc(p)}</div>`).join("")
+        : `<div class="lead">${esc(((page.text || "").match(/[^.!?]+[.!?]+/g) || [page.text || ""]).slice(0, 3).join(" "))}</div>`;
+      const key = JSON.stringify([page.image, points, win.focus]);
+      if (entry.key === key) return;
+      entry.key = key;
+      entry.body.innerHTML = `<div class="pic"><div class="frame">${page.image ? `<img src="${esc(page.image)}">` : ""}
+        <div class="credit">Wikipedia · ${esc(page.title)}</div></div>
+        <div class="side"><h1>${esc(page.title)}</h1>${side}</div></div>`;
+    };
+  }
+
+  function marked(text, sentence) {
+    const plain = esc(text);
+    const wanted = esc((sentence || "").trim());
+    if (wanted && plain.indexOf(wanted) >= 0) return plain.replace(wanted, `<mark>${wanted}</mark>`);
+    const first = plain.match(/^[^.!?]*[.!?]/);
+    return first ? `<mark>${first[0]}</mark>${plain.slice(first[0].length)}` : plain;
+  }
+
+  function articleWindow(entry) {
+    entry.update = (win) => {
+      const page = win.page || {};
+      const key = JSON.stringify([page.url, win.highlight]);
+      if (entry.key === key) return;
+      entry.key = key;
+      entry.body.innerHTML = `<div class="art"><div class="url">${esc((page.url || "").replace(/^https?:\/\//, ""))}</div>
+        <div class="body"><div class="words"><h1>${esc(page.title)}</h1>${marked(page.text || "", win.highlight)}</div>
+        ${page.image ? `<div class="img"><img src="${esc(page.image)}"></div>` : ""}</div></div>`;
+    };
+  }
+
+  function galleryWindow(entry) {
+    entry.update = (win) => {
+      const images = (win.page && win.page.images) || [];
+      const key = JSON.stringify(images);
+      if (entry.key === key) return;
+      entry.key = key;
+      entry.body.innerHTML = `<div class="gal n${images.length}">${images.map((img, i) => `<div class="cell">
+        <img src="${esc(img.src)}"><div class="credit">${i + 1}${img.caption ? " · " + esc(img.caption) : ""}</div></div>`).join("")}</div>`;
+    };
+  }
+
   function showWindow(win) {
     const box = document.createElement("div");
     box.className = `window ${win.kind}`;
@@ -124,7 +230,13 @@
     title.textContent = win.title;
     box.append(title);
     const entry = { box, win, poll: null, stop: () => {}, update: () => {} };
-    ({ camera: cameraWindow, value: valueWindow, note: noteWindow }[win.kind] || noteWindow)(entry);
+    if (["picture", "article", "gallery"].indexOf(win.kind) >= 0) {
+      entry.body = document.createElement("div");
+      entry.body.style.height = "100%";
+      box.append(entry.body);
+    }
+    ({ camera: cameraWindow, value: valueWindow, note: noteWindow, picture: pictureWindow,
+       article: articleWindow, gallery: galleryWindow }[win.kind] || noteWindow)(entry);
     return entry;
   }
 
@@ -150,6 +262,61 @@
     area.className = windows.length ? `n${windows.length}` : "";
     stage.classList.toggle("has-windows", windows.length > 0);
   }
+
+  const STATUS = { listening: "LYTTER", thinking: "TÆNKER", speaking: "TALER", idle: "VENTER" };
+  function showStatus(conversation) {
+    const attributes = conversation.attributes || {};
+    const live = attributes.live || conversation.state || "idle";
+    const status = document.getElementById("status");
+    status.textContent = STATUS[live] || STATUS.idle;
+    status.className = live;
+    const said = live === "listening" || live === "thinking" ? attributes.question : attributes.answer;
+    document.getElementById("subtitle").textContent = said ? (live === "listening" ? `“${said}”` : said) : "";
+  }
+
+  // The remote: ◀ ▶ shows what was on screen before, OK opens it, Back goes back.
+  let history = [];
+  let picked = -1;
+  const switcher = document.getElementById("switcher");
+  function go(to) {
+    fetch(`/api/ha_agent/tv/go?key=${encodeURIComponent(key)}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to: to }),
+    }).catch(() => {});
+  }
+  function drawSwitcher() {
+    const items = history.map((h, i) => ({ title: h.title, image: h.image, to: i }));
+    items.push({ title: "Hjem", image: null, to: "home", home: true });
+    if (picked < 0 || picked >= items.length) picked = Math.max(0, items.length - 2);
+    switcher.querySelector(".row").innerHTML = items.map((item, i) => `<div class="item${i === picked ? " on" : ""}">
+      <div class="thumb" style="${item.image ? `background-image:url('${esc(item.image)}')` : ""}">${item.home ? "◯" : item.image ? "" : i + 1}</div>
+      <div class="name">${esc(item.title)}</div></div>`).join("");
+    switcher.items = items;
+  }
+  function closeSwitcher() {
+    switcher.classList.remove("open");
+    stage.classList.toggle("has-windows", open.size > 0);
+  }
+  document.addEventListener("keydown", (event) => {
+    const code = event.keyCode;
+    const isOpen = switcher.classList.contains("open");
+    if (code === 37 || code === 39) {
+      if (!isOpen) { picked = -1; switcher.classList.add("open"); stage.classList.add("has-windows"); }
+      else picked += code === 39 ? 1 : -1;
+      drawSwitcher();
+      picked = Math.min(Math.max(picked, 0), switcher.items.length - 1);
+      drawSwitcher();
+    } else if (code === 13 && isOpen) {
+      const item = switcher.items[picked];
+      closeSwitcher();
+      if (item) go(item.to);
+    } else if (code === 10009 || code === 8 || code === 27) {
+      if (isOpen) closeSwitcher();
+      else go(history.length ? "back" : "home");
+    } else {
+      return;
+    }
+    event.preventDefault();
+  });
 
   // Voice on the TV: the phone keeps the conversation with Jarvis and sends his voice here.
   const voice = document.createElement("audio");
@@ -227,6 +394,9 @@
       makeCard(data.conversation);
       if (card) card.hass = hassFrom(data.conversation);
       layout(data.windows || []);
+      history = data.history || [];
+      showStatus(data.conversation || {});
+      if (switcher.classList.contains("open")) { stage.classList.add("has-windows"); drawSwitcher(); }
       if (data.call) answerCall(data.call);
     };
     events.onerror = () => { lost.style.opacity = 0.5; };

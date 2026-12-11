@@ -1,3 +1,13 @@
+# v0.13.0
+
+- Jarvis can show what he explains on the TV: a picture from Wikipedia with a
+  few short points (the one he talks about lights up), the Wikipedia article
+  with the sentence he reads marked, or a gallery of up to four pictures.
+- With windows open the orb sits small in the bottom right corner, next to a
+  bar with what Jarvis does (LYTTER, TÆNKER, TALER) and what he says.
+- Back and home: "tilbage" or "hjem" to Jarvis, or the TV remote. Left/right
+  shows what was on screen before, OK opens it and Back goes back.
+
 # v0.12.5
 
 - The text shown for what you said uses gpt-4o-transcribe (whisper-1 if the

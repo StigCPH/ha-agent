@@ -91,6 +91,8 @@ class JarvisCard extends HTMLElement {
           background: radial-gradient(ellipse at center, #0b1a2e 0%, #04070d 70%); border: none;
           border-radius: var(--ha-card-border-radius, 12px); color: #e6f6ff;
           font-family: "Segoe UI", Roboto, system-ui, sans-serif; }
+        ha-card.compact { min-height: 0; background: none; }
+        ha-card.compact > :not(canvas) { display: none !important; }
         ha-card.full { border-radius: 0; height: calc(100vh - var(--header-height, 56px)); }
         canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
         .top { position: absolute; top: 4%; left: 0; right: 0; text-align: center; }
@@ -168,6 +170,9 @@ class JarvisCard extends HTMLElement {
   }
 
   _fit() {
+    // A small card (the TV's corner orb) shows only the orb.
+    this._hostHeight = this.getBoundingClientRect().height;
+    this._el("ha-card").classList.toggle("compact", this._hostHeight > 0 && this._hostHeight < 260);
     const rect = this._canvas.getBoundingClientRect();
     const ratio = window.devicePixelRatio || 1;
     this._canvas.width = Math.max(1, rect.width * ratio);
@@ -550,6 +555,7 @@ class JarvisCard extends HTMLElement {
     if (!this._size || !this._hass) return;
     if (!this._lastRender || time - this._lastRender > 500) {
       this._lastRender = time;
+      if (this.getBoundingClientRect().height !== this._hostHeight) this._fit();
       if (!this._resize) {
         const rect = this._canvas.getBoundingClientRect();
         if (rect.width !== this._size.w || rect.height !== this._size.h) this._fit();

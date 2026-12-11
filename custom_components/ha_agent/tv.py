@@ -4,6 +4,9 @@ A window has a kind, and new kinds can be added here and in www/tv.html:
 - camera: a live camera picture
 - value: one device's value, big, with a curve of the last hours that keeps updating
 - note: text Jarvis writes itself
+- picture: a picture of a topic from Wikipedia with a few short points beside it
+- article: a Wikipedia article with the sentence Jarvis is reading marked
+- gallery: up to four pictures of a topic from Wikipedia
 
 The TV has no Home Assistant login. It opens /api/ha_agent/tv?key=<secret> and follows
 /api/ha_agent/tv/events (server-sent events). Cameras are shown through Home Assistant's own
@@ -30,6 +33,7 @@ from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from . import wiki
 from .const import ACTIVITY_SIGNAL, DOMAIN
 
 TV_SIGNAL = "ha_agent_tv_updated"
@@ -41,7 +45,10 @@ MAX_POINTS = 240
 CURVE_HOURS = 6
 NOTE_LENGTH = 400
 HEARTBEAT_SECONDS = 20
-KINDS = ("camera", "value", "note")
+KINDS = ("camera", "value", "note", "picture", "article", "gallery")
+LOOKUP_KINDS = ("picture", "article", "gallery")
+MAX_POINTS_SHOWN = 5
+MAX_HISTORY = 6
 # Devices whose number lives in an attribute: domain -> (value attribute, unit attribute or fixed unit).
 VALUE_ATTRIBUTES = {
     "weather": ("temperature", "temperature_unit"),
@@ -57,14 +64,27 @@ SCREEN_TOOL = {
                    "Give the full list of windows that should be on screen now; [] closes them all, and "
                    "windows left out are closed. Kinds: 'camera' (name = camera name), 'value' (name = a device "
                    "or sensor, shown big with a curve of the last hours, e.g. outdoor temperature), 'note' "
-                   "(title + text you write, e.g. a short list or summary). Leave windows out to only read what "
-                   "is shown and which cameras exist.",
+                   "(title + text you write, e.g. a short list or summary), 'picture' (name = a topic; shows a "
+                   "picture of it from Wikipedia with 3-5 short points you write; use it when you explain "
+                   "something, and set focus to the point you are talking about), 'article' (name = a topic; "
+                   "shows the Wikipedia article; highlight = the sentence you read aloud), 'gallery' (name = a "
+                   "topic; up to four pictures of it). Use one picture, article or gallery window alone. "
+                   "go='back' shows what was on screen before, go='home' closes everything. "
+                   "Leave windows and go out to only read what is shown, what was shown before and which "
+                   "cameras exist.",
     "parameters": {"type": "object", "properties": {
         "windows": {"type": "array", "items": {"type": "object", "properties": {
             "kind": {"type": "string", "enum": list(KINDS)},
-            "name": {"type": "string", "description": "Camera or device name; the title for a note"},
+            "name": {"type": "string", "description": "Camera or device name; the title for a note; the topic "
+                                                      "for picture, article and gallery"},
             "text": {"type": "string", "description": "Only for note: the text to show"},
+            "points": {"type": "array", "items": {"type": "string"},
+                       "description": "Only for picture: 3-5 very short points (max 6 words each)"},
+            "focus": {"type": "integer", "description": "Only for picture: the point (1-5) you talk about now"},
+            "highlight": {"type": "string", "description": "Only for article: the sentence you read aloud"},
         }, "required": ["kind", "name"]}, "description": "Max 4, in the order to show them"},
+        "go": {"type": "string", "enum": ["back", "home"],
+               "description": "Instead of windows: back to what was shown before, or home (only you)"},
     }},
 }
 
@@ -121,6 +141,7 @@ class TvCanvas:
         self.listeners = 0  # open TV pages
         self.listening = asyncio.Event()
         self.pending_call = None
+        self.history = []  # earlier screens, oldest first
 
     async def load(self):
         saved = await self._store.async_load() or {}
@@ -129,7 +150,7 @@ class TvCanvas:
             self.key = secrets.token_urlsafe(24)
             await self._store.async_save({"key": self.key})
 
-    def _resolve(self, wanted, groups):
+    async def _resolve(self, wanted, groups):
         """One asked-for window to what will be shown, or a problem to report back."""
         if isinstance(wanted, str):
             wanted = {"kind": "camera", "name": wanted}
@@ -141,6 +162,23 @@ class TvCanvas:
             if found is None:
                 return None, {"asked": name, "candidates": candidates or sorted(groups)}
             return {"kind": "camera", "name": found}, None
+        if kind in LOOKUP_KINDS:
+            page = await wiki.lookup(self.hass, name, pictures=kind == "gallery")
+            if not page:
+                return None, {"asked": name, "problem": "Found nothing on Wikipedia for that topic"}
+            window = {"kind": kind, "name": page["title"] or name, "topic": name, "page": page}
+            if kind == "picture":
+                points = [str(p).strip()[:60] for p in (wanted.get("points") or []) if str(p).strip()]
+                window["points"] = points[:MAX_POINTS_SHOWN]
+                window["focus"] = wanted.get("focus") if isinstance(wanted.get("focus"), int) else None
+            if kind == "article":
+                window["highlight"] = str(wanted.get("highlight") or "").strip()[:300]
+            if kind == "gallery" and not page.get("images"):
+                if not page.get("image"):
+                    return None, {"asked": name, "problem": "Wikipedia has no pictures for that topic"}
+                page = dict(page, images=[{"src": page["image"], "caption": page["title"]}])
+                window["page"] = page
+            return window, None
         if kind == "note":
             text = str(wanted.get("text") or "").strip()[:NOTE_LENGTH]
             return {"kind": "note", "name": name[:60], "text": text}, None
@@ -157,7 +195,7 @@ class TvCanvas:
         groups = camera_groups(self.hass)
         chosen, problems = [], []
         for wanted in asked:
-            window, problem = self._resolve(wanted, groups)
+            window, problem = await self._resolve(wanted, groups)
             if problem:
                 problems.append(problem)
             elif all((w["kind"], w["name"]) != (window["kind"], window["name"]) for w in chosen):
@@ -168,7 +206,32 @@ class TvCanvas:
             old = next((w for w in self.windows if w.get("entity_id") and w.get("entity_id") == window.get("entity_id")), None)
             if window["kind"] == "value":
                 window["points"] = old["points"] if old else await self._curve(window["entity_id"])
+        self._remember()
         self.windows = chosen
+        self._watch()
+        async_dispatcher_send(self.hass, TV_SIGNAL)
+        return self.describe()
+
+    def _remember(self):
+        """Keep what is on screen now, so Jarvis (or the remote) can go back to it."""
+        if not self.windows:
+            return
+        current = [(w["kind"], w["name"]) for w in self.windows]
+        self.history = [h for h in self.history if [(w["kind"], w["name"]) for w in h] != current]
+        self.history = (self.history + [self.windows])[-MAX_HISTORY:]
+
+    def go(self, where):
+        """Back to the screen before, home (only the orb), or to one remembered screen by number."""
+        if where == "home":
+            self._remember()
+            self.windows = []
+        else:
+            index = len(self.history) - 1 if where == "back" else where
+            if not isinstance(index, int) or not 0 <= index < len(self.history):
+                return {"error": "Nothing to go back to"}
+            chosen = self.history.pop(index)
+            self._remember()
+            self.windows = chosen
         self._watch()
         async_dispatcher_send(self.hass, TV_SIGNAL)
         return self.describe()
@@ -248,6 +311,7 @@ class TvCanvas:
     def describe(self):
         groups = camera_groups(self.hass)
         return {"on_screen": [{k: w[k] for k in ("kind", "name") } for w in self.windows],
+                "shown_before": [", ".join(w["name"] for w in h) for h in self.history],
                 "cameras": sorted(groups),
                 "offline_cameras": sorted(n for n, q in groups.items()
                                           if all(self.hass.states.get(e).state == "unavailable" for e in q.values()))}
@@ -273,12 +337,17 @@ class TvCanvas:
                 value, unit = value_of(self.hass.states.get(window["entity_id"]))
                 item.update(value=value if value is not None else "unavailable", unit=unit,
                             points=window.get("points", []))
+            elif window["kind"] in LOOKUP_KINDS:
+                item.update(page=window["page"], points=window.get("points", []), focus=window.get("focus"),
+                            highlight=window.get("highlight", ""))
             else:
                 item["text"] = window.get("text", "")
             shown.append(item)
         activity = dict(runtime.activity) if runtime else {}
         result = {"conversation": {"state": activity.pop("state", "idle"), "attributes": activity},
-                  "windows": shown}
+                  "windows": shown,
+                  "history": [{"kind": h[0]["kind"], "title": ", ".join(w["name"] for w in h),
+                               "image": (h[0].get("page") or {}).get("image")} for h in self.history]}
         call = self.pending_call
         if call:
             result["call"] = {"id": call["id"], "sdp": call["sdp"]}
@@ -355,6 +424,26 @@ class TvEventsView(HomeAssistantView):
         return response
 
 
+class TvGoView(HomeAssistantView):
+    """The TV remote: back, home, or one of the earlier screens."""
+    url = "/api/ha_agent/tv/go"
+    name = "api:ha_agent:tv:go"
+    requires_auth = False
+
+    async def post(self, request):
+        hass = request.app["hass"]
+        if not _allowed(hass, request):
+            return web.Response(status=403, text="Wrong or missing key")
+        try:
+            where = (await request.json())["to"]
+        except (ValueError, KeyError, TypeError):
+            return web.Response(status=400, text="Expected to")
+        if where not in ("back", "home") and (not isinstance(where, int) or isinstance(where, bool)):
+            return web.Response(status=400, text="to is back, home or a number")
+        result = _canvas(hass).go(where)
+        return web.Response(status=404 if "error" in result else 200)
+
+
 class TvAnswerView(HomeAssistantView):
     url = "/api/ha_agent/tv/answer"
     name = "api:ha_agent:tv:answer"
@@ -422,6 +511,7 @@ async def async_register(hass, find_exposed):
     hass.http.register_view(TvPageView())
     hass.http.register_view(TvEventsView())
     hass.http.register_view(TvAnswerView())
+    hass.http.register_view(TvGoView())
     websocket_api.async_register_command(hass, ws_call)
 
 
@@ -433,6 +523,8 @@ async def run_screen_tool(hass, arguments):
         arguments = json.loads(arguments or "{}")
     except ValueError:
         return {"error": "Arguments must be JSON"}
+    if isinstance(arguments, dict) and arguments.get("go") in ("back", "home"):
+        return canvas.go(arguments["go"])
     if not isinstance(arguments, dict) or "windows" not in arguments:
         return canvas.describe()
     return await canvas.set_windows(arguments["windows"])

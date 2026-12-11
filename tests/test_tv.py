@@ -40,7 +40,7 @@ def canvas(monkeypatch):
 def make(monkeypatch, find=lambda hass, name: []):
     item, hass = canvas(monkeypatch)
     item.hass, item.windows, item.key, item.find_exposed, item._unwatch = hass, [], "k", find, None
-    item.listeners, item.pending_call = 0, None
+    item.listeners, item.pending_call, item.history = 0, None, []
     monkeypatch.setattr(item, "_watch", lambda: None)
     return item
 
@@ -156,3 +156,66 @@ async def test_phone_call_reaches_the_tv_and_gets_its_answer(monkeypatch):
     assert "call" not in screen.snapshot(None)
     screen.listener_left()
     assert not screen.listening.is_set()
+
+
+def page(title="Kold fusion"):
+    return {"title": title, "text": "Kold fusion er en hypotetisk kernereaktion.", "image": "https://x/a.jpg",
+            "url": "https://da.wikipedia.org/wiki/Kold_fusion"}
+
+
+@pytest.mark.asyncio
+async def test_picture_window_looks_the_topic_up_and_keeps_points(monkeypatch):
+    item = make(monkeypatch)
+
+    async def lookup(hass, topic, pictures=False):
+        return page() if topic == "kold fusion" else None
+
+    monkeypatch.setattr(tv.wiki, "lookup", lookup)
+    shown = await item.set_windows([{"kind": "picture", "name": "kold fusion", "focus": 2,
+                                     "points": ["Stuetemperatur", "1989", "", "Aldrig gentaget"]}])
+    assert shown["on_screen"] == [{"kind": "picture", "name": "Kold fusion"}]
+    window = item.snapshot(None)["windows"][0]
+    assert window["points"] == ["Stuetemperatur", "1989", "Aldrig gentaget"] and window["focus"] == 2
+    assert window["page"]["image"] == "https://x/a.jpg"
+    assert "error" in await item.set_windows([{"kind": "article", "name": "ukendt"}])
+
+
+@pytest.mark.asyncio
+async def test_go_back_and_home(monkeypatch):
+    item = make(monkeypatch)
+    await item.set_windows(cams("Stald"))
+    await item.set_windows(cams("Lade"))
+    assert item.describe()["shown_before"] == ["Stald"]
+    assert item.go("back")["on_screen"] == [{"kind": "camera", "name": "Stald"}]
+    assert item.describe()["shown_before"] == ["Lade"]
+    assert item.go("home")["on_screen"] == []
+    assert [h["title"] for h in item.snapshot(None)["history"]] == ["Lade", "Stald"]
+    assert item.go(0)["on_screen"] == [{"kind": "camera", "name": "Lade"}]
+    assert "error" in item.go(9)
+
+
+@pytest.mark.asyncio
+async def test_screen_tool_go(monkeypatch):
+    item = make(monkeypatch)
+    item.hass.data[tv.DOMAIN + "_tv"] = item
+    await item.set_windows(cams("Stald"))
+    assert (await tv.run_screen_tool(item.hass, json.dumps({"go": "home"})))["on_screen"] == []
+
+
+def test_wikipedia_summary_and_pictures():
+    summary = {"title": "Nordlys", "extract": "Nordlys er lys.",
+               "thumbnail": {"source": "https://upload.wikimedia.org/a/thumb/x/y.jpg/320px-y.jpg"},
+               "originalimage": {"source": "https://upload.wikimedia.org/a/x/y.jpg", "width": 5000},
+               "content_urls": {"desktop": {"page": "https://da.wikipedia.org/wiki/Nordlys"}}}
+    shown = tv.wiki.from_summary(summary)
+    assert shown["image"].endswith("/1280px-y.jpg") and shown["url"].endswith("Nordlys")
+    small = dict(summary, originalimage={"source": "https://o/small.jpg", "width": 800})
+    assert tv.wiki.from_summary(small)["image"] == "https://o/small.jpg"
+    media = {"items": [
+        {"type": "image", "title": "Fil:Kort.svg", "srcset": [{"src": "//u/thumb/k.svg/320px-k.png"}]},
+        {"type": "image", "title": "Fil:A.jpg", "srcset": [{"src": "//u/thumb/a.jpg/320px-a.jpg"}],
+         "caption": {"text": "Over Tromsø"}},
+        {"type": "video", "title": "Fil:V.webm"},
+        {"type": "image", "title": "Fil:B.jpg", "showInGallery": False, "srcset": [{"src": "//u/b.jpg"}]},
+    ]}
+    assert tv.wiki.from_media_list(media) == [{"src": "https://u/thumb/a.jpg/1280px-a.jpg", "caption": "Over Tromsø"}]
