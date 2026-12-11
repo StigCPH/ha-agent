@@ -1,6 +1,10 @@
 {
   "domain": "ha_agent",
   "name": "HA",
+  "after_dependencies": [
+    "media_player",
+    "tts"
+  ],
   "codeowners": [
     "@StigCPH"
   ],
@@ -8,10 +12,6 @@
   "dependencies": [
     "ai_task",
     "conversation"
-  ],
-  "after_dependencies": [
-    "media_player",
-    "tts"
   ],
   "documentation": "https://github.com/StigCPH/ha-agent",
   "integration_type": "service",
