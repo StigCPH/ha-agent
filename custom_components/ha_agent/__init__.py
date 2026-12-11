@@ -15,6 +15,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady,
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.loader import async_get_integration
 
 from .auth import AuthenticationError, CertificateIdentity, TokenProvider
 from .client import FoundryClient, ProviderError
@@ -33,8 +34,9 @@ async def _register_card(hass):
     register_live(hass)
     path = Path(__file__).parent / "www" / "jarvis-card.js"
     await hass.http.async_register_static_paths([StaticPathConfig(CARD_URL, str(path), False)])
-    version = (await hass.async_add_executor_job(path.stat)).st_mtime_ns
-    add_extra_js_url(hass, f"{CARD_URL}?v={version}")
+    stamp = (await hass.async_add_executor_job(path.stat)).st_mtime_ns
+    version = (await async_get_integration(hass, DOMAIN)).version
+    add_extra_js_url(hass, f"{CARD_URL}?version={version}&t={stamp}")
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     settings = {**entry.data, **entry.options}

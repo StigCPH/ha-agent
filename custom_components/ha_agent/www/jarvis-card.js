@@ -14,6 +14,13 @@ const MOODS = {
   speaking:  { color: [45, 212, 191],  energy: 0.8,  label: "Taler" },
 };
 const ANSWER_SECONDS = 120;
+const VERSION = (() => {
+  try {
+    return new URL(document.currentScript.src).searchParams.get("version") || "";
+  } catch (error) {
+    return "";
+  }
+})();
 const LIVE_IDLE_SECONDS = 90;
 
 class JarvisCard extends HTMLElement {
@@ -81,6 +88,10 @@ class JarvisCard extends HTMLElement {
         canvas { cursor: pointer; }
         .hint { position: absolute; left: 0; right: 0; bottom: 6%; text-align: center; pointer-events: none;
           font-size: clamp(11px, 1.1vw, 18px); letter-spacing: 0.2em; opacity: 0.35; transition: opacity 1.2s; }
+        .footer { position: absolute; left: 3%; bottom: 2%; display: flex; align-items: center; gap: 0.8em;
+          font-size: clamp(10px, 0.9vw, 14px); opacity: 0.3; letter-spacing: 0.1em; }
+        .reload { background: none; border: 1px solid currentColor; color: inherit; border-radius: 50%;
+          width: 2.2em; height: 2.2em; font-size: inherit; cursor: pointer; padding: 0; }
         .where { margin-top: 0.7em; font-size: clamp(11px, 1.1vw, 18px); opacity: 0.45; letter-spacing: 0.15em; }
       </style>
       <ha-card>
@@ -88,6 +99,7 @@ class JarvisCard extends HTMLElement {
         <div class="top"><div class="name"></div><div class="status"></div></div>
         <div class="clock"></div>
         <div class="hint">Tryk på kuglen for at tale</div>
+        <div class="footer"><button class="reload" title="Genindlæs">↻</button><span class="version"></span></div>
         <div class="bottom"><div class="question"></div><div class="answer"></div><div class="where"></div></div>
       </ha-card>`;
     this._el = (selector) => root.querySelector(selector);
@@ -97,6 +109,8 @@ class JarvisCard extends HTMLElement {
     this._resize = new ResizeObserver(() => this._fit());
     this._resize.observe(this._el("ha-card"));
     this._canvas.addEventListener("click", () => this._tap());
+    this._el(".reload").addEventListener("click", () => location.reload());
+    this._el(".version").textContent = VERSION ? `v${VERSION}` : "";
     this._particles = Array.from({ length: 70 }, () => ({
       angle: Math.random() * Math.PI * 2,
       radius: 1.25 + Math.random() * 1.6,
@@ -151,7 +165,7 @@ class JarvisCard extends HTMLElement {
         return await this._startLive();
       } catch (error) {
         this._stopLive();
-        if (mode === "live" || error.code !== "live_unavailable") return this._flash(`Live fejlede: ${error.message || error}`);
+        if (mode === "live" || error.code !== "live_off") return this._flash(`Live fejlede: ${error.message || error}`);
       }
     }
     this._assist();

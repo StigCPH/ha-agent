@@ -23,6 +23,7 @@ from .const import CONF_LIVE_DEPLOYMENT, CONF_PROJECT, DOMAIN
 LIVE_SCOPE = "https://cognitiveservices.azure.com/.default"
 TRANSCRIBE_MODEL = "whisper-1"
 VOICE = "marin"
+VOICES = ["marin", "cedar", "coral", "shimmer", "sage", "alloy", "ash", "ballad", "echo", "verse"]
 INSTRUCTIONS = (
     "Du er Jarvis, en venlig og kvik husassistent i et dansk hjem. Tal dansk, kort og naturligt, "
     "som i en samtale. Når du skal se eller ændre noget i hjemmet, så brug værktøjerne; sig kort, "
@@ -42,19 +43,23 @@ def realtime_tools(api_instance):
     from .conversation import format_tools
     return [{k: tool[k] for k in ("type", "name", "description", "parameters")} for tool in format_tools(api_instance)]
 
-def session_config(deployment, instructions, tools):
+def session_config(deployment, instructions, tools, voice=VOICE):
     return {"type": "realtime", "model": deployment, "instructions": instructions, "tools": tools,
             "tool_choice": "auto",
             "audio": {"input": {"transcription": {"model": TRANSCRIBE_MODEL, "language": "da",
                                                   "prompt": "Jarvis, TV-stue, gulvlampe, Sonos"},
                                 "turn_detection": {"type": "server_vad", "silence_duration_ms": 600}},
-                      "output": {"voice": VOICE}}}
+                      "output": {"voice": voice if voice in VOICES else VOICE}}}
 
 def _runtime(hass):
     runtimes = list(hass.data.get(DOMAIN, {}).values())
     if len(runtimes) != 1:
         raise HomeAssistantError("Configure exactly one HA entry for Jarvis live")
     return runtimes[0]
+
+def _voice(runtime):
+    entity = getattr(runtime, "live_voice", None)
+    return entity.current_option if entity else VOICE
 
 def _settings(runtime):
     return {**runtime.entry.data, **runtime.entry.options}
@@ -81,7 +86,8 @@ async def ws_session(hass, connection, msg):
         settings = _settings(runtime)
         deployment = settings.get(CONF_LIVE_DEPLOYMENT)
         if not deployment:
-            raise HomeAssistantError("Choose a realtime deployment in the HA options first")
+            connection.send_error(msg["id"], "live_off", "Jarvis live is off: no realtime deployment is set")
+            return
         base = realtime_base(settings[CONF_PROJECT])
         api = await _api(hass, runtime, connection, msg)
         tools = realtime_tools(api) if api else []
@@ -92,12 +98,13 @@ async def ws_session(hass, connection, msg):
         async with runtime.session.post(
             base + "/openai/v1/realtime/client_secrets",
             headers={"Authorization": "Bearer " + token},
-            json={"session": session_config(deployment, instructions, tools)},
+            json={"session": session_config(deployment, instructions, tools, _voice(runtime))},
             timeout=aiohttp.ClientTimeout(total=30),
         ) as response:
             data = await response.json(content_type=None)
             if response.status != 200 or not isinstance(data.get("value"), str):
-                raise HomeAssistantError(f"Azure refused the live session (HTTP {response.status})")
+                reason = (data.get("error") or {}).get("message", "") if isinstance(data, dict) else ""
+                raise HomeAssistantError(f"Azure refused the live session (HTTP {response.status}) {reason[:200]}".strip())
     except (AuthenticationError, ValueError, aiohttp.ClientError, TimeoutError, HomeAssistantError) as error:
         connection.send_error(msg["id"], "live_unavailable", str(error))
         return

@@ -1,3 +1,10 @@
+# v0.8.0
+
+- New **Live voice** select: the voice Jarvis live speaks with (default marin).
+- The Jarvis card shows its version and a small reload button in the corner.
+- Tapping the orb opens Assist only when Jarvis live is off; a live failure is
+  shown on the card instead, with Azure's reason.
+
 # v0.7.0
 
 **Jarvis live**: tap the orb for a free-flowing voice conversation through the

@@ -50,3 +50,7 @@ async def test_bad_arguments_and_tool_errors_come_back_as_errors():
     assert api.calls == []
     failing = FakeApi(error=HomeAssistantError("Ukendt område"))
     assert (await run_tool(failing, "HassTurnOn", "{}")) == {"error": "Ukendt område"}
+
+def test_session_voice_is_chosen_or_falls_back_to_marin():
+    assert session_config("d", "i", [], "coral")["audio"]["output"]["voice"] == "coral"
+    assert session_config("d", "i", [], "nope")["audio"]["output"]["voice"] == "marin"

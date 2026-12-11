@@ -5,12 +5,13 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .entity import HAEntity
+from .live import VOICE, VOICES
 
 DEVICE = "Telefon"
 SPEAKER_PLATFORM = "sonos"
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    async_add_entities([ReplySpeaker(entry)])
+    async_add_entities([ReplySpeaker(entry), LiveVoice(entry)])
 
 def speaker_names(entities, devices):
     """Display name -> media player entity, for enabled speakers of SPEAKER_PLATFORM."""
@@ -69,3 +70,26 @@ class ReplySpeaker(HAEntity, SelectEntity, RestoreEntity):
         """(name, entity_id) of the chosen speaker, or None to answer on the asking device."""
         option = self._attr_current_option
         return (option, self.speakers[option]) if option in self.speakers else None
+
+class LiveVoice(HAEntity, SelectEntity, RestoreEntity):
+    """The voice Jarvis live speaks with; used from the next live conversation."""
+    _attr_name = "Live voice"
+    _attr_icon = "mdi:account-voice"
+    _attr_options = VOICES
+
+    def __init__(self, entry):
+        self._configure(entry, "live_voice")
+        self._attr_current_option = VOICE
+        self.runtime.live_voice = self
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        if last and last.state in VOICES:
+            self._attr_current_option = last.state
+
+    async def async_select_option(self, option):
+        if option not in VOICES:
+            raise ValueError(f"Unknown voice: {option}")
+        self._attr_current_option = option
+        self.async_write_ha_state()
