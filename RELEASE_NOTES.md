@@ -1,3 +1,8 @@
+# v0.12.2
+
+- The TV page reloads only once Home Assistant answers again, so a restart no
+  longer leaves the TV stuck on the browser's "page not found".
+
 # v0.12.1
 
 - Jarvis' voice reaches a 2019 Samsung TV: the TV page uses the old "addstream"

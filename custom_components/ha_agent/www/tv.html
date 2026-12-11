@@ -209,7 +209,13 @@
   }
 
   // A TV left on for days: if nothing arrives for a minute, start over.
-  setInterval(() => { if (Date.now() - lastMessage > 60000) location.reload(); }, 15000);
+  // Only once Home Assistant answers again, so a restart never leaves the TV on an error page.
+  setInterval(() => {
+    if (Date.now() - lastMessage < 60000) return;
+    fetch(location.href, { cache: "no-store" })
+      .then((response) => { if (response.ok) location.reload(); })
+      .catch(() => {});
+  }, 15000);
   const script = document.createElement("script");
   script.src = `/ha_agent/jarvis-card.js?t=${Date.now()}`;
   script.onload = () => makeCard(lastConversation);
