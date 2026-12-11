@@ -93,3 +93,13 @@ def test_alias_refuses_hidden_unknown_or_taken_names(monkeypatch):
     assert "error" in live.add_alias(hass, "LGB Galaxy S22+", "mobil")  # already taken
     assert "error" in live.add_alias(hass, "LGB Galaxy S22+", " ")
     assert registry.updates == []
+
+
+def test_live_log_keeps_trimmed_entries_and_skips_junk():
+    from collections import deque
+    from custom_components.ha_agent.live import add_log_entries
+    log = deque(maxlen=3)
+    added = add_log_entries(log, [{"t": "a", "kind": "press", "detail": "x" * 500, "net": "wifi/4g"}, "junk",
+                                  {"kind": "release"}, {"kind": "stop"}, {"kind": "start"}], "now")
+    assert len(added) == 4 and [e["kind"] for e in log] == ["release", "stop", "start"]
+    assert len(added[0]["detail"]) == 300 and added[1]["detail"] is None and added[0]["received"] == "now"

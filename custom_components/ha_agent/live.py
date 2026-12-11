@@ -5,6 +5,8 @@ identity, talks to the realtime deployment directly over WebRTC, and sends each
 tool call back to Home Assistant, which runs only tools its Assist API offers.
 """
 import json
+import logging
+from collections import deque
 from urllib.parse import urlsplit
 
 import aiohttp
@@ -17,6 +19,11 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.components.homeassistant.exposed_entities import async_should_expose
 from homeassistant.helpers import entity_registry as er, llm
 from homeassistant.util import dt as dt_util
+
+_LOGGER = logging.getLogger(__name__)
+LIVE_LOG_SIZE = 600
+# Kinds of live log entries that also go to Home Assistant's own log, so they survive a restart.
+LIVE_LOG_WARN = ("error", "stop", "tv_failed")
 
 from .auth import AuthenticationError
 from .const import CONF_LIVE_DEPLOYMENT, CONF_PROJECT, DOMAIN
@@ -165,6 +172,8 @@ def async_register(hass):
     websocket_api.async_register_command(hass, ws_session)
     websocket_api.async_register_command(hass, ws_tool)
     websocket_api.async_register_command(hass, ws_report)
+    websocket_api.async_register_command(hass, ws_log)
+    websocket_api.async_register_command(hass, ws_log_read)
 
 @websocket_api.websocket_command({vol.Required("type"): "ha_agent/live/session",
                                   vol.Optional("push_to_talk", default=False): bool})
@@ -281,3 +290,52 @@ def ws_report(hass, connection, msg):
         values["answered_at"] = dt_util.utcnow().isoformat()
     runtime.set_activity(**{k: v for k, v in values.items() if v is not None})
     connection.send_result(msg["id"])
+
+
+def live_log(runtime):
+    log = getattr(runtime, "live_log", None)
+    if log is None:
+        log = runtime.live_log = deque(maxlen=LIVE_LOG_SIZE)
+    return log
+
+
+def add_log_entries(log, entries, received):
+    """Keep what the phone's page saw (connections, presses, delays), newest last."""
+    added = []
+    for entry in entries[:200]:
+        if not isinstance(entry, dict):
+            continue
+        item = {"t": str(entry.get("t") or "")[:32], "kind": str(entry.get("kind") or "?")[:32],
+                "detail": None if entry.get("detail") is None else str(entry["detail"])[:300],
+                "net": str(entry.get("net") or "")[:40], "received": received}
+        log.append(item)
+        added.append(item)
+    return added
+
+
+@websocket_api.websocket_command({vol.Required("type"): "ha_agent/live/log", vol.Required("entries"): list})
+@callback
+def ws_log(hass, connection, msg):
+    """The live page sends what happened to its connections, in batches (also after being offline)."""
+    try:
+        runtime = _runtime(hass)
+    except HomeAssistantError as error:
+        connection.send_error(msg["id"], "live_unavailable", str(error))
+        return
+    for item in add_log_entries(live_log(runtime), msg["entries"], dt_util.utcnow().isoformat()):
+        if item["kind"] in LIVE_LOG_WARN:
+            _LOGGER.warning("Jarvis live %s at %s (%s): %s", item["kind"], item["t"], item["net"], item["detail"])
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "ha_agent/live/log/read",
+                                  vol.Optional("last", default=200): int})
+@callback
+def ws_log_read(hass, connection, msg):
+    try:
+        runtime = _runtime(hass)
+    except HomeAssistantError as error:
+        connection.send_error(msg["id"], "live_unavailable", str(error))
+        return
+    connection.send_result(msg["id"], {"entries": list(live_log(runtime))[-max(1, msg["last"]):]})

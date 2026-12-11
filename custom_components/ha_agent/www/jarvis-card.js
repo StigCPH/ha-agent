@@ -67,7 +67,10 @@ class JarvisCard extends HTMLElement {
     if (this.shadowRoot && !this._frame) this._frame = requestAnimationFrame((t) => this._tick(t));
     if (!this._onHidden) {
       // A phone that locks or leaves the page drops the connection; end the conversation cleanly.
-      this._onHidden = () => document.hidden && this._stopLive("Live stoppede, da siden blev forladt");
+      this._onHidden = () => {
+        this._log("visibility", document.hidden ? "hidden" : "visible");
+        if (document.hidden) this._stopLive("Live stoppede, da siden blev forladt");
+      };
       document.addEventListener("visibilitychange", this._onHidden);
     }
   }
@@ -149,9 +152,19 @@ class JarvisCard extends HTMLElement {
     if (this.config.tv) {
       // Phone as the TV's microphone: hold the orb to talk, Jarvis answers from the TV.
       this._el(".hint").textContent = "Tryk på kuglen for at starte Jarvis på tv'et";
-      this._canvas.addEventListener("pointerdown", (event) => { event.preventDefault(); this._press(true); });
-      ["pointerup", "pointercancel", "pointerleave"].forEach((name) =>
-        this._canvas.addEventListener(name, () => this._press(false)));
+      this._canvas.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        // Keep the finger on the orb even if it slides a little off its edge.
+        try { this._canvas.setPointerCapture(event.pointerId); } catch (error) { /* older browsers */ }
+        this._downAt = Date.now();
+        this._log("press", `${event.pointerType} ${this._live ? (this._live.mood || "") : "start"}`);
+        this._press(true);
+      });
+      ["pointerup", "pointercancel"].forEach((name) => this._canvas.addEventListener(name, () => {
+        this._log(name === "pointerup" ? "release" : "cancel", `held ${Date.now() - (this._downAt || Date.now())} ms`);
+        this._press(false);
+      }));
+      this._canvas.addEventListener("lostpointercapture", () => this._log("lost_capture", null));
       this._canvas.addEventListener("contextmenu", (event) => event.preventDefault());
       this._el(".end").addEventListener("click", () => this._stopLive("Samtalen er afsluttet"));
     } else {
@@ -271,6 +284,7 @@ class JarvisCard extends HTMLElement {
           Object.assign(live, { mood: "idle", status: "Hold inde for at tale" });
         } else {
           this._send(live, { type: "input_audio_buffer.commit" });
+          live.committedAt = Date.now();
           this._send(live, { type: "response.create" });
           Object.assign(live, { mood: "thinking", status: "Tænker" });
         }
@@ -293,7 +307,10 @@ class JarvisCard extends HTMLElement {
 
   async _callTv(live, track, stream) {
     try {
+      const tvStarted = Date.now();
       const tv = (live.tv = new RTCPeerConnection());
+      this._log("tv_call", null);
+      tv.oniceconnectionstatechange = () => this._log("tv_ice", `${tv.iceConnectionState} ${Date.now() - tvStarted} ms`);
       tv.addTrack(track, stream);
       await tv.setLocalDescription(await tv.createOffer());
       await iceGathered(tv);
@@ -317,9 +334,11 @@ class JarvisCard extends HTMLElement {
         throw new Error("telefonen kan ikke nå tv'et – er den på hjemmets wifi?");
       }
       live.onTv = true;
+      this._log("tv_connected", `${Date.now() - tvStarted} ms`);
     } catch (error) {
       if (this._live !== live) return;
       live.audio.muted = false; // fall back to the phone's own speaker
+      this._log("tv_failed", error.message || String(error));
       this._flash(`Tv'et svarede ikke (${error.message || error}) – lyden kommer fra telefonen`);
     } finally {
       if (live.tvDone) live.tvDone();
@@ -344,14 +363,56 @@ class JarvisCard extends HTMLElement {
 
   _flash(text) {
     this._notice = { text, until: Date.now() + 8000 };
+    this._log("notice", text);
     this._render();
+  }
+
+  // What happens to the connections, kept on the phone and sent to Home Assistant in batches,
+  // also after a while without network (ha_agent/live/log, read with ha_agent/live/log/read).
+  _log(kind, detail) {
+    const connection = navigator.connection || {};
+    const net = `${navigator.onLine === false ? "offline " : ""}${connection.type || ""}${connection.effectiveType ? "/" + connection.effectiveType : ""}`;
+    const queue = this._logQueue || (this._logQueue = []);
+    queue.push({ t: new Date().toISOString(), kind, detail: detail == null ? null : String(detail).slice(0, 300), net });
+    if (queue.length > 300) queue.splice(0, queue.length - 300);
+    clearTimeout(this._logTimer);
+    this._logTimer = setTimeout(() => this._flushLog(), 2000);
+  }
+
+  _flushLog() {
+    const queue = this._logQueue;
+    if (!queue || !queue.length || !this._hass) return;
+    const batch = queue.splice(0, queue.length);
+    this._hass.callWS({ type: "ha_agent/live/log", entries: batch }).catch(() => {
+      this._logQueue = batch.concat(this._logQueue || []).slice(-300);
+      clearTimeout(this._logTimer);
+      this._logTimer = setTimeout(() => this._flushLog(), 5000);
+    });
+  }
+
+  _watchNetwork() {
+    if (this._netWatched) return;
+    this._netWatched = true;
+    window.addEventListener("online", () => this._log("online", null));
+    window.addEventListener("offline", () => this._log("offline", null));
+    if (navigator.connection) navigator.connection.addEventListener("change", () => this._log("network", null));
+    const connection = this._hass && this._hass.connection;
+    if (connection && connection.addEventListener) {
+      connection.addEventListener("disconnected", () => this._log("ha_disconnected", null));
+      connection.addEventListener("ready", () => { this._log("ha_ready", null); this._flushLog(); });
+    }
   }
 
   async _startLive() {
     const live = (this._live = { mood: "thinking", question: "", answer: "", status: "Forbinder", last: Date.now() });
+    const started = Date.now();
+    const since = () => `${Date.now() - started} ms`;
+    this._watchNetwork();
+    this._log("start", this.config.tv ? "tv" : "phone");
     if (this.config.tv) live.tvReady = new Promise((resolve) => { live.tvDone = resolve; });
     this._render();
     const session = await this._hass.callWS({ type: "ha_agent/live/session", push_to_talk: !!this.config.tv });
+    this._log("session", since());
     const pc = (live.pc = new RTCPeerConnection());
     live.audio = this._speaker;
     pc.ontrack = (event) => {
@@ -389,16 +450,32 @@ class JarvisCard extends HTMLElement {
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
     if (this._live !== live) throw new Error("stoppet");
+    this._log("mic", since());
     if (this.config.tv) live.mic.getAudioTracks().forEach((track) => { track.enabled = false; });
     live.mic.getTracks().forEach((track) => pc.addTrack(track, live.mic));
     live.inLevel = this._meter(live.mic);
     live.channel = pc.createDataChannel("oai-events");
     live.channel.onmessage = (message) => this._onLiveEvent(live, JSON.parse(message.data));
-    live.channel.onclose = () => this._live === live && this._stopLive("Forbindelsen blev afbrudt");
-    pc.oniceconnectionstatechange = () => {
-      if (["failed", "disconnected", "closed"].includes(pc.iceConnectionState) && this._live === live) this._stopLive("Forbindelsen blev afbrudt");
+    live.channel.onclose = () => {
+      this._log("channel_closed", since());
+      if (this._live === live) this._stopLive("Forbindelsen blev afbrudt");
     };
+    // A short "disconnected" (e.g. wifi to mobile data) often recovers: wait a moment before giving up.
+    const watch = (name, state) => {
+      this._log(name, `${state} ${since()}`);
+      if (this._live !== live) return;
+      clearTimeout(live.lostTimer);
+      if (state === "failed" || state === "closed") {
+        this._stopLive("Forbindelsen blev afbrudt");
+      } else if (state === "disconnected") {
+        live.lostTimer = setTimeout(() => {
+          if (this._live === live && pc.connectionState !== "connected") this._stopLive("Forbindelsen blev afbrudt");
+        }, 6000);
+      }
+    };
+    pc.oniceconnectionstatechange = () => watch("azure_ice", pc.iceConnectionState);
     live.channel.onopen = () => {
+      this._log("channel_open", since());
       if (!this.config.tv) Object.assign(live, { mood: "listening", status: "Lytter" });
       const greet = () => {
         if (session.greeting && this._live === live) {
@@ -408,9 +485,7 @@ class JarvisCard extends HTMLElement {
       // On the TV, greet once the TV plays the voice.
       Promise.resolve(live.tvReady).then(greet);
     };
-    pc.onconnectionstatechange = () => {
-      if (["failed", "closed", "disconnected"].includes(pc.connectionState) && this._live === live) this._stopLive("Forbindelsen blev afbrudt");
-    };
+    pc.onconnectionstatechange = () => watch("azure_conn", pc.connectionState);
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
     const response = await fetch(session.calls_url, {
@@ -418,6 +493,7 @@ class JarvisCard extends HTMLElement {
       body: offer.sdp,
       headers: { Authorization: `Bearer ${session.client_secret}`, "Content-Type": "application/sdp" },
     });
+    this._log("azure_answer", `${response.status} ${since()}`);
     if (!response.ok) throw new Error(`Azure svarede ${response.status}`);
     await pc.setRemoteDescription({ type: "answer", sdp: await response.text() });
     live.idle = setInterval(() => {
@@ -437,6 +513,9 @@ class JarvisCard extends HTMLElement {
     if (!live) return;
     this._live = null;
     clearInterval(live.idle);
+    clearTimeout(live.lostTimer);
+    clearTimeout(live.release);
+    this._log("stop", notice || "closed");
     if (live.mic) live.mic.getTracks().forEach((track) => track.stop());
     if (live.channel) live.channel.close();
     if (live.pc) live.pc.close();
@@ -500,6 +579,7 @@ class JarvisCard extends HTMLElement {
         break;
       case "conversation.item.input_audio_transcription.completed":
         live.question = event.transcript.trim();
+        this._log("heard", live.question);
         this._report("thinking", live.question, null);
         break;
       case "input_audio_buffer.speech_stopped":
@@ -512,6 +592,10 @@ class JarvisCard extends HTMLElement {
         Object.assign(live, { mood: "speaking", status: "Taler" });
         break;
       case "output_audio_buffer.started":
+        if (live.committedAt) {
+          this._log("answer_audio", `${Date.now() - live.committedAt} ms after release`);
+          live.committedAt = 0;
+        }
         Object.assign(live, { mood: "speaking", status: "Taler" });
         break;
       case "output_audio_buffer.stopped":
@@ -542,6 +626,7 @@ class JarvisCard extends HTMLElement {
         break;
       }
       case "error":
+        this._log("error", (event.error && (event.error.code || "") + " " + (event.error.message || "")) || "fejl");
         this._flash(`Live: ${(event.error && event.error.message) || "fejl"}`);
         break;
     }

@@ -1,3 +1,14 @@
+# v0.14.1
+
+- Connection log for Jarvis live: the phone records presses and releases (with how long you held),
+  connection states to Azure and the TV, network changes (wifi/mobile), Home Assistant reconnects,
+  what was heard and how long the answer took. Sent in batches, also after being offline;
+  read with the admin command ha_agent/live/log/read. Stops and failures also go to the HA log.
+- Holding the orb is steadier: the finger stays captured by the orb, so sliding a little off its
+  edge no longer counts as letting go.
+- A short connection drop (e.g. wifi to mobile data) gets 6 seconds to recover before the
+  conversation ends.
+
 # v0.14.0
 
 - Pictures look like pictures: Jarvis asks Wikimedia Commons for a striking photo of the topic
