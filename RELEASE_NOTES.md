@@ -1,3 +1,16 @@
+# v0.10.0
+
+Jarvis live can read the home's past and setup, read-only:
+
+- JarvisHistory: how one exposed device changed over the last hours or days.
+- JarvisLogbook: what happened and what caused it (automation, person, service),
+  for exposed devices.
+- JarvisAutomations: the automations, on/off and last run; with a search word
+  also what they react to and do.
+
+When Jarvis cannot answer or do something, it offers to put it on the
+"Opgaver til Claude" list itself.
+
 # v0.9.2
 
 Jarvis live hands bigger Home Assistant changes (new automations, dashboards,
