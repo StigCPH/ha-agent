@@ -1,3 +1,9 @@
+# v0.9.2
+
+Jarvis live hands bigger Home Assistant changes (new automations, dashboards,
+setup) to Claude: it adds a self-contained task to the to-do list "Opgaver til
+Claude" instead of trying them itself.
+
 # v0.9.1
 
 - The greeting is given your own instructions directly, so they are followed
