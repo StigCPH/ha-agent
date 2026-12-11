@@ -1,3 +1,14 @@
+# v0.11.2
+
+TV canvas on older TV browsers (Samsung 2019, Tizen 5):
+
+- The orb card and the canvas page use only 2017-level JavaScript and CSS a TV
+  understands (no optional chaining, object spread, inset or clamp-only sizes;
+  a fallback when ResizeObserver is missing), so the orb shows and window titles
+  no longer overlap the text.
+- Value windows show the temperature of weather entities and thermostats
+  (from their attributes), with a curve.
+
 # v0.11.1
 
 The release package now includes the TV canvas page (www/tv.html); v0.11.0

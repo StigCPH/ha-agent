@@ -7,20 +7,20 @@
 <style>
   html, body { margin: 0; height: 100%; background: #04070d; overflow: hidden; cursor: none;
     font-family: "Segoe UI", Roboto, system-ui, sans-serif; color: #e6f6ff; }
-  #stage { position: absolute; inset: 0; display: flex; }
-  #windows { flex: 0 0 0; display: grid; gap: 1.2vh; padding: 0; transition: flex-basis 0.8s ease, padding 0.8s; }
+  #stage { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: flex; }
+  #windows { flex: 0 0 0; display: grid; grid-gap: 1.2vh; padding: 0; transition: flex-basis 0.8s ease, padding 0.8s; }
   #stage.has-windows #windows { flex-basis: 74%; padding: 2vh 0 2vh 2vh; box-sizing: border-box; }
   #windows.n1 { grid-template: 1fr / 1fr; }
   #windows.n2 { grid-template: 1fr 1fr / 1fr; }
   #windows.n3, #windows.n4 { grid-template: 1fr 1fr / 1fr 1fr; }
   #orb { flex: 1 1 auto; position: relative; min-width: 0; }
-  #orb jarvis-card { position: absolute; inset: 0; }
+  #orb jarvis-card { position: absolute; top: 0; right: 0; bottom: 0; left: 0; }
   .window { position: relative; background: #000; border-radius: 1.2vh; overflow: hidden; min-height: 0;
     box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35), 0 0 3vh rgba(56, 189, 248, 0.15); animation: open 0.6s ease; }
   .window img { width: 100%; height: 100%; object-fit: contain; display: block; }
   .window .title { position: absolute; left: 1.4vh; top: 1.2vh; font-size: 2.2vh; letter-spacing: 0.25em;
     text-transform: uppercase; padding: 0.4vh 1vh; border-radius: 0.6vh; background: rgba(4, 7, 13, 0.6); }
-  .window .offline { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  .window .offline { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: flex; align-items: center; justify-content: center;
     font-size: 2.6vh; letter-spacing: 0.2em; opacity: 0.6; }
   .window.value, .window.note { background: radial-gradient(ellipse at top left, #0b1a2e 0%, #04070d 80%); }
   .value .number { position: absolute; left: 0; right: 0; top: 22%; text-align: center; font-weight: 200;
@@ -28,7 +28,7 @@
   .value .number small { font-size: 0.35em; opacity: 0.6; margin-left: 0.2em; }
   .value svg { position: absolute; left: 3%; right: 3%; bottom: 6%; width: 94%; height: 34%; overflow: visible; }
   .value .range { position: absolute; right: 3%; bottom: 1.5%; font-size: 1.6vh; opacity: 0.45; }
-  .note .text { position: absolute; inset: 7vh 3vh 3vh 3vh; font-size: 3.2vh; line-height: 1.4; font-weight: 300;
+  .note .text { position: absolute; top: 7vh; right: 3vh; bottom: 3vh; left: 3vh; font-size: 3.2vh; line-height: 1.4; font-weight: 300;
     white-space: pre-wrap; overflow: hidden; }
   @keyframes open { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: none; } }
   #lost { position: absolute; right: 2vh; bottom: 2vh; font-size: 1.8vh; opacity: 0; transition: opacity 1s; }
@@ -49,7 +49,7 @@
 
   function hassFrom(conversation) {
     return {
-      states: { "sensor.ha_conversation": { entity_id: "sensor.ha_conversation", ...conversation } },
+      states: { "sensor.ha_conversation": Object.assign({ entity_id: "sensor.ha_conversation" }, conversation) },
       callWS: () => Promise.reject(new Error("tv")),
     };
   }

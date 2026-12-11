@@ -36,6 +36,12 @@ CURVE_HOURS = 6
 NOTE_LENGTH = 400
 HEARTBEAT_SECONDS = 20
 KINDS = ("camera", "value", "note")
+# Devices whose number lives in an attribute: domain -> (value attribute, unit attribute or fixed unit).
+VALUE_ATTRIBUTES = {
+    "weather": ("temperature", "temperature_unit"),
+    "climate": ("current_temperature", "°C"),
+    "water_heater": ("current_temperature", "°C"),
+}
 CAMERA_SUFFIX = re.compile(r"\s*\b(hd|sd)?\s*stream$", re.IGNORECASE)
 PAGE = Path(__file__).parent / "www" / "tv.html"
 
@@ -76,6 +82,17 @@ def pick_camera(groups, wanted):
     if len(close) == 1:
         return close[0], None
     return None, close
+
+
+def value_of(state):
+    """The number a value window shows for a state, and its unit."""
+    if state is None:
+        return None, None
+    attribute, unit = VALUE_ATTRIBUTES.get(state.domain, (None, None))
+    if attribute:
+        unit = state.attributes.get(unit, unit) if unit and not unit.startswith("°") else unit
+        return state.attributes.get(attribute), unit
+    return state.state, state.attributes.get("unit_of_measurement")
 
 
 def _number(value):
@@ -152,11 +169,14 @@ class TvCanvas:
             from homeassistant.components.recorder import get_instance, history
 
             start = dt_util.utcnow() - timedelta(hours=CURVE_HOURS)
+            from_attribute = entity_id.split(".")[0] in VALUE_ATTRIBUTES
+            # A number in an attribute changes without the state changing, so read every row then.
             found = await get_instance(self.hass).async_add_executor_job(
-                history.get_significant_states, self.hass, start, None, [entity_id], None, True, True, False, True)
+                history.get_significant_states, self.hass, start, None, [entity_id], None, True,
+                not from_attribute, False, not from_attribute)
         except Exception:  # noqa: BLE001 - no curve is fine; the value still shows
             return []
-        points = [[s.last_changed.timestamp(), _number(s.state)] for s in found.get(entity_id, [])]
+        points = [[s.last_updated.timestamp(), _number(value_of(s)[0])] for s in found.get(entity_id, [])]
         return [p for p in points if p[1] is not None][-MAX_POINTS:]
 
     def _watch(self):
@@ -170,7 +190,7 @@ class TvCanvas:
         @callback
         def changed(event):
             state = event.data.get("new_state")
-            value = _number(state.state) if state else None
+            value = _number(value_of(state)[0])
             for window in self.windows:
                 if window.get("entity_id") == event.data["entity_id"] and value is not None:
                     window["points"] = (window["points"] + [[dt_util.utcnow().timestamp(), value]])[-MAX_POINTS:]
@@ -203,9 +223,8 @@ class TvCanvas:
                             stream=f"/api/camera_proxy_stream/{entity_id}?token={token}",
                             still=f"/api/camera_proxy/{entity_id}?token={token}")
             elif window["kind"] == "value":
-                state = self.hass.states.get(window["entity_id"])
-                item.update(value=state.state if state else "unavailable",
-                            unit=state.attributes.get("unit_of_measurement") if state else None,
+                value, unit = value_of(self.hass.states.get(window["entity_id"]))
+                item.update(value=value if value is not None else "unavailable", unit=unit,
                             points=window.get("points", []))
             else:
                 item["text"] = window.get("text", "")

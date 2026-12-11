@@ -96,7 +96,8 @@ async def test_unknown_window_changes_nothing(monkeypatch):
 async def test_value_and_note_windows(monkeypatch):
     item = make(monkeypatch, find=lambda hass, name: ["sensor.ude"])
     item.hass.states._states.append(SimpleNamespace(
-        entity_id="sensor.ude", name="Udetemperatur", state="4.5", attributes={"unit_of_measurement": "°C"}))
+        entity_id="sensor.ude", domain="sensor", name="Udetemperatur", state="4.5",
+        attributes={"unit_of_measurement": "°C"}))
 
     async def curve(entity_id):
         return [[1.0, 4.0], [2.0, 4.5]]
@@ -122,3 +123,14 @@ async def test_screen_tool_reads_without_windows(monkeypatch):
     assert (await tv.run_screen_tool(hass, "{}"))["on_screen"] == []
     assert (await tv.run_screen_tool(hass, json.dumps({"windows": cams("Lade")})))["on_screen"][0]["name"] == "Lade"
     assert "error" in await tv.run_screen_tool(hass, "nope")
+
+
+def test_weather_and_thermostats_show_their_temperature():
+    weather = SimpleNamespace(domain="weather", state="clear-night",
+                              attributes={"temperature": 3.2, "temperature_unit": "°C"})
+    climate = SimpleNamespace(domain="climate", state="heat", attributes={"current_temperature": 21.5})
+    sensor = SimpleNamespace(domain="sensor", state="55", attributes={"unit_of_measurement": "%"})
+    assert tv.value_of(weather) == (3.2, "°C")
+    assert tv.value_of(climate) == (21.5, "°C")
+    assert tv.value_of(sensor) == ("55", "%")
+    assert tv.value_of(None) == (None, None)

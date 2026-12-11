@@ -25,13 +25,12 @@ const LIVE_IDLE_SECONDS = 90;
 
 class JarvisCard extends HTMLElement {
   setConfig(config) {
-    this.config = {
+    this.config = Object.assign({
       entity: "sensor.ha_conversation",
       speaker: "select.ha_reply_speaker",
       volume: "number.ha_live_volume",
       name: "JARVIS",
-      ...config,
-    };
+    }, config);
   }
 
   static getStubConfig() {
@@ -67,7 +66,8 @@ class JarvisCard extends HTMLElement {
     cancelAnimationFrame(this._frame);
     this._frame = null;
     this._stopLive();
-    this._resize?.disconnect();
+    if (this._resize) this._resize.disconnect();
+    window.removeEventListener("resize", this._onResize);
   }
 
   _build() {
@@ -80,27 +80,27 @@ class JarvisCard extends HTMLElement {
           border-radius: var(--ha-card-border-radius, 12px); color: #e6f6ff;
           font-family: "Segoe UI", Roboto, system-ui, sans-serif; }
         ha-card.full { border-radius: 0; height: calc(100vh - var(--header-height, 56px)); }
-        canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+        canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
         .top { position: absolute; top: 4%; left: 0; right: 0; text-align: center; }
-        .name { font-size: clamp(18px, 2.6vw, 40px); letter-spacing: 0.6em; font-weight: 300;
+        .name { font-size: 2.6vw; font-size: clamp(18px, 2.6vw, 40px); letter-spacing: 0.6em; font-weight: 300;
           padding-left: 0.6em; opacity: 0.9; }
-        .status { margin-top: 0.4em; font-size: clamp(12px, 1.3vw, 22px); letter-spacing: 0.3em;
+        .status { margin-top: 0.4em; font-size: 1.3vw; font-size: clamp(12px, 1.3vw, 22px); letter-spacing: 0.3em;
           text-transform: uppercase; opacity: 0.6; transition: color 0.6s; }
-        .clock { position: absolute; top: 4%; right: 4%; font-size: clamp(14px, 1.6vw, 28px);
+        .clock { position: absolute; top: 4%; right: 4%; font-size: 1.6vw; font-size: clamp(14px, 1.6vw, 28px);
           opacity: 0.45; font-variant-numeric: tabular-nums; }
         .bottom { position: absolute; left: 8%; right: 8%; bottom: 6%; text-align: center;
           transition: opacity 1.2s; }
-        .question { font-size: clamp(13px, 1.4vw, 24px); opacity: 0.55; margin-bottom: 0.6em; }
-        .answer { font-size: clamp(16px, 2.2vw, 38px); font-weight: 300; line-height: 1.35;
+        .question { font-size: 1.4vw; font-size: clamp(13px, 1.4vw, 24px); opacity: 0.55; margin-bottom: 0.6em; }
+        .answer { font-size: 2.2vw; font-size: clamp(16px, 2.2vw, 38px); font-weight: 300; line-height: 1.35;
           max-height: 6.8em; overflow-y: auto; scrollbar-width: none; text-shadow: 0 0 18px rgba(56, 189, 248, 0.35); }
         canvas { cursor: pointer; }
         .hint { position: absolute; left: 0; right: 0; bottom: 6%; text-align: center; pointer-events: none;
-          font-size: clamp(11px, 1.1vw, 18px); letter-spacing: 0.2em; opacity: 0.35; transition: opacity 1.2s; }
+          font-size: 1.1vw; font-size: clamp(11px, 1.1vw, 18px); letter-spacing: 0.2em; opacity: 0.35; transition: opacity 1.2s; }
         .footer { position: absolute; left: 3%; bottom: 2%; display: flex; align-items: center; gap: 0.8em;
-          font-size: clamp(10px, 0.9vw, 14px); opacity: 0.3; letter-spacing: 0.1em; }
+          font-size: 0.9vw; font-size: clamp(10px, 0.9vw, 14px); opacity: 0.3; letter-spacing: 0.1em; }
         .reload { background: none; border: 1px solid currentColor; color: inherit; border-radius: 50%;
           width: 2.2em; height: 2.2em; font-size: inherit; cursor: pointer; padding: 0; }
-        .where { margin-top: 0.7em; font-size: clamp(11px, 1.1vw, 18px); opacity: 0.45; letter-spacing: 0.15em; }
+        .where { margin-top: 0.7em; font-size: 1.1vw; font-size: clamp(11px, 1.1vw, 18px); opacity: 0.45; letter-spacing: 0.15em; }
       </style>
       <ha-card>
         <canvas></canvas>
@@ -114,8 +114,14 @@ class JarvisCard extends HTMLElement {
     if (this.config.full_height !== false) this._el("ha-card").classList.add("full");
     this._canvas = this._el("canvas");
     this._ctx = this._canvas.getContext("2d");
-    this._resize = new ResizeObserver(() => this._fit());
-    this._resize.observe(this._el("ha-card"));
+    // Old TV browsers (Tizen 5) have no ResizeObserver: fall back to window resizes and a slow check.
+    this._onResize = () => this._fit();
+    if (window.ResizeObserver) {
+      this._resize = new ResizeObserver(this._onResize);
+      this._resize.observe(this._el("ha-card"));
+    } else {
+      window.addEventListener("resize", this._onResize);
+    }
     this._canvas.addEventListener("click", () => this._tap());
     this._el(".reload").addEventListener("click", () => location.reload());
     this._el(".version").textContent = VERSION ? `v${VERSION}` : "";
@@ -268,8 +274,9 @@ class JarvisCard extends HTMLElement {
   }
 
   _applyVolume() {
-    const gain = this._live?.gain;
-    const value = Number(this._hass.states[this.config.volume]?.state);
+    const gain = this._live && this._live.gain;
+    const volume = this._hass.states[this.config.volume];
+    const value = Number(volume && volume.state);
     if (gain) gain.gain.value = Number.isFinite(value) ? value / 100 : 2;
   }
 
@@ -278,11 +285,11 @@ class JarvisCard extends HTMLElement {
     if (!live) return;
     this._live = null;
     clearInterval(live.idle);
-    live.mic?.getTracks().forEach((track) => track.stop());
-    live.channel?.close();
-    live.pc?.close();
+    if (live.mic) live.mic.getTracks().forEach((track) => track.stop());
+    if (live.channel) live.channel.close();
+    if (live.pc) live.pc.close();
     if (live.audio) Object.assign(live.audio, { srcObject: null, muted: false });
-    live.gain?.disconnect();
+    if (live.gain) live.gain.disconnect();
     if (live.question || live.answer) this._report("idle", live.question, live.answer);
     if (notice) this._flash(notice);
     this._render();
@@ -303,7 +310,7 @@ class JarvisCard extends HTMLElement {
   }
 
   _send(live, event) {
-    if (live.channel?.readyState === "open") live.channel.send(JSON.stringify(event));
+    if (live.channel && live.channel.readyState === "open") live.channel.send(JSON.stringify(event));
   }
 
   _reportMood() {
@@ -375,18 +382,16 @@ class JarvisCard extends HTMLElement {
         break;
       }
       case "error":
-        this._flash(`Live: ${event.error?.message || "fejl"}`);
+        this._flash(`Live: ${(event.error && event.error.message) || "fejl"}`);
         break;
     }
     this._render();
   }
 
   _assist() {
-    const action = this.config.tap_action || {
-      action: "assist",
-      start_listening: true,
-      ...(this.config.pipeline_id ? { pipeline_id: this.config.pipeline_id } : {}),
-    };
+    const action = this.config.tap_action || Object.assign(
+      { action: "assist", start_listening: true },
+      this.config.pipeline_id ? { pipeline_id: this.config.pipeline_id } : {});
     this.dispatchEvent(new CustomEvent("hass-action", {
       bubbles: true,
       composed: true,
@@ -417,12 +422,13 @@ class JarvisCard extends HTMLElement {
       answer.style.fontSize = answerText.length > 160 ? "clamp(14px, 1.6vw, 28px)" : "";
       answer.scrollTop = answer.scrollHeight;
     }
-    const speaker = attrs.speaker || this._hass.states[this.config.speaker]?.state;
+    const speakerState = this._hass.states[this.config.speaker];
+    const speaker = attrs.speaker || (speakerState && speakerState.state);
     const notice = this._notice && this._notice.until > Date.now() ? this._notice.text : "";
     const sound = live && live.gain ? (live.boosted ? ` · lyd ×${live.gain.gain.value.toFixed(1)}` : " · lyd ikke forstærket") : "";
     this._el(".where").textContent = notice || (live ? `Tryk på kuglen for at stoppe${sound}` : speaker && speaker !== "Telefon" ? `🔊 ${speaker}` : "");
     this._el(".bottom").style.opacity = showAnswer || notice ? 1 : 0;
-    this._el(".hint").style.opacity = showAnswer || this.config.tap_action?.action === "none" ? 0 : 0.35;
+    this._el(".hint").style.opacity = showAnswer || (this.config.tap_action && this.config.tap_action.action) === "none" ? 0 : 0.35;
   }
 
   _tick(time) {
@@ -430,12 +436,16 @@ class JarvisCard extends HTMLElement {
     if (!this._size || !this._hass) return;
     if (!this._lastRender || time - this._lastRender > 500) {
       this._lastRender = time;
+      if (!this._resize) {
+        const rect = this._canvas.getBoundingClientRect();
+        if (rect.width !== this._size.w || rect.height !== this._size.h) this._fit();
+      }
       this._render();
       this._el(".clock").textContent = new Date().toLocaleTimeString("da-DK", { hour: "2-digit", minute: "2-digit" });
     }
     const mood = MOODS[this._moodName || "idle"];
     for (let i = 0; i < 3; i++) this._color[i] += (mood.color[i] - this._color[i]) * 0.07;
-    const level = this._live ? Math.max(this._live.inLevel?.() || 0, this._live.outLevel?.() || 0) : 0;
+    const level = this._live ? Math.max(this._live.inLevel ? this._live.inLevel() : 0, this._live.outLevel ? this._live.outLevel() : 0) : 0;
     this._energy += (mood.energy + level * 0.8 - this._energy) * 0.07;
     this._spin += 0.004 + this._energy * 0.02;
     if (this._moodName === "listening" && (!this._lastRipple || time - this._lastRipple > 700)) {
