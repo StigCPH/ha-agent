@@ -171,12 +171,17 @@
     if (call) call.pc.close();
     const pc = new RTCPeerConnection();
     call = { id: offer.id, pc: pc };
-    pc.ontrack = (event) => {
-      voice.srcObject = event.streams[0] || new MediaStream([event.track]);
+    const play = (stream) => {
+      voice.srcObject = stream;
       const playing = voice.play();
       if (playing) playing.catch(() => {});
     };
-    pc.setRemoteDescription({ type: "offer", sdp: offer.sdp })
+    // A 2019 TV browser only knows the old "addstream" event.
+    if ("ontrack" in pc) pc.ontrack = (event) => play(event.streams[0] || new MediaStream([event.track]));
+    else pc.onaddstream = (event) => play(event.stream);
+    // ...and cannot parse this newer line in a phone's offer.
+    const sdp = offer.sdp.split("\n").filter((line) => line.indexOf("a=extmap-allow-mixed") !== 0).join("\n");
+    pc.setRemoteDescription({ type: "offer", sdp: sdp })
       .then(() => pc.createAnswer())
       .then((answer) => pc.setLocalDescription(answer))
       .then(() => gathered(pc))

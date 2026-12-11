@@ -1,3 +1,8 @@
+# v0.12.1
+
+- Jarvis' voice reaches a 2019 Samsung TV: the TV page uses the old "addstream"
+  event and drops an SDP line its browser cannot parse (tested against the TV).
+
 # v0.12.0
 
 Talk to Jarvis on the TV with the phone as microphone:
