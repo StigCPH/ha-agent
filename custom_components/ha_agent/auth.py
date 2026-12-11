@@ -49,8 +49,8 @@ class CertificateIdentity:
         )
 
 class TokenProvider:
-    def __init__(self, session, identity):
-        self.session, self.identity = session, identity
+    def __init__(self, session, identity, scope="https://ai.azure.com/.default"):
+        self.session, self.identity, self.scope = session, identity, scope
         self._token = None
         self._expires = 0
         self._lock = asyncio.Lock()
@@ -62,7 +62,7 @@ class TokenProvider:
             assertion = self.identity.assertion()
             async with self.session.post(
                 self.identity.token_url,
-                data={"client_id": self.identity.client_id, "scope": "https://ai.azure.com/.default",
+                data={"client_id": self.identity.client_id, "scope": self.scope,
                       "grant_type": "client_credentials",
                       "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
                       "client_assertion": assertion},

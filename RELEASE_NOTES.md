@@ -1,3 +1,11 @@
+# v0.7.0
+
+**Jarvis live**: tap the orb for a free-flowing voice conversation through the
+device's microphone and speaker, with your words and the answer shown as text
+and the orb following the sound. Uses an Azure OpenAI realtime deployment (new
+option **Realtime deployment**); Home Assistant runs every tool call through its
+Assist API. Without that option the orb opens Assist as before.
+
 # v0.6.0
 
 Tap the Jarvis orb to talk: it opens Assist with the preferred pipeline and

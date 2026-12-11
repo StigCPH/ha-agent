@@ -27,6 +27,8 @@ def schema(defaults=None, connection=True, apis=None):
     fields[key] = selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor"))
     fields[vol.Required("week_offset", default=defaults.get("week_offset", 1))] = vol.In([0, 1])
     fields[vol.Required(CONF_AUTO, default=defaults.get(CONF_AUTO, False))] = bool
+    if not connection:
+        fields[vol.Optional(CONF_LIVE_DEPLOYMENT, default=defaults.get(CONF_LIVE_DEPLOYMENT, ""))] = str
     if apis is not None:
         valid = {api["value"] for api in apis}
         chosen = [api for api in defaults.get(CONF_LLM_HASS_API) or [] if api in valid]

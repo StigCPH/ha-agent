@@ -2,7 +2,10 @@
 // Config: entity (default sensor.ha_conversation), optional satellite (assist_satellite.*),
 // optional speaker (default select.ha_reply_speaker), optional name (default "JARVIS"),
 // full_height (default true: fills the screen below the header, for a panel view),
-// tap_action (default: open Assist and start listening; pipeline_id picks a pipeline).
+// tap_action (default: open Assist and start listening; pipeline_id picks a pipeline),
+// mode: "auto" (default: Jarvis live when the integration offers it, else Assist), "live" or "assist".
+// Jarvis live = a free-flowing realtime voice conversation through this device's mic and speaker;
+// Home Assistant runs every tool call. Tap the orb again to end it; it also ends after LIVE_IDLE_SECONDS.
 
 const MOODS = {
   idle:      { color: [56, 189, 248],  energy: 0.18, label: "Venter" },
@@ -11,6 +14,7 @@ const MOODS = {
   speaking:  { color: [45, 212, 191],  energy: 0.8,  label: "Taler" },
 };
 const ANSWER_SECONDS = 120;
+const LIVE_IDLE_SECONDS = 90;
 
 class JarvisCard extends HTMLElement {
   setConfig(config) {
@@ -47,6 +51,7 @@ class JarvisCard extends HTMLElement {
   disconnectedCallback() {
     cancelAnimationFrame(this._frame);
     this._frame = null;
+    this._stopLive();
     this._resize?.disconnect();
   }
 
@@ -117,6 +122,7 @@ class JarvisCard extends HTMLElement {
   }
 
   _mood() {
+    if (this._live) return this._live.mood;
     const hass = this._hass;
     const satellite = this.config.satellite && hass.states[this.config.satellite];
     if (satellite) {
@@ -136,13 +142,164 @@ class JarvisCard extends HTMLElement {
     return "idle";
   }
 
-  _tap() {
+  async _tap() {
+    this._ripples.push({ born: performance.now() });
+    if (this._live) return this._stopLive();
+    const mode = this.config.mode || "auto";
+    if (!this.config.tap_action && mode !== "assist") {
+      try {
+        return await this._startLive();
+      } catch (error) {
+        this._stopLive();
+        if (mode === "live" || error.code !== "live_unavailable") return this._flash(`Live fejlede: ${error.message || error}`);
+      }
+    }
+    this._assist();
+  }
+
+  _flash(text) {
+    this._notice = { text, until: Date.now() + 8000 };
+    this._render();
+  }
+
+  async _startLive() {
+    const live = (this._live = { mood: "thinking", question: "", answer: "", status: "Forbinder", last: Date.now() });
+    this._render();
+    const session = await this._hass.callWS({ type: "ha_agent/live/session" });
+    const pc = (live.pc = new RTCPeerConnection());
+    live.audio = new Audio();
+    live.audio.autoplay = true;
+    pc.ontrack = (event) => {
+      live.audio.srcObject = event.streams[0];
+      live.outLevel = this._meter(event.streams[0]);
+    };
+    live.mic = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+    if (this._live !== live) throw new Error("stoppet");
+    live.mic.getTracks().forEach((track) => pc.addTrack(track, live.mic));
+    live.inLevel = this._meter(live.mic);
+    live.channel = pc.createDataChannel("oai-events");
+    live.channel.onmessage = (message) => this._onLiveEvent(live, JSON.parse(message.data));
+    live.channel.onopen = () => Object.assign(live, { mood: "listening", status: "Lytter" });
+    pc.onconnectionstatechange = () => {
+      if (["failed", "closed", "disconnected"].includes(pc.connectionState) && this._live === live) this._stopLive("Forbindelsen blev afbrudt");
+    };
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    const response = await fetch(session.calls_url, {
+      method: "POST",
+      body: offer.sdp,
+      headers: { Authorization: `Bearer ${session.client_secret}`, "Content-Type": "application/sdp" },
+    });
+    if (!response.ok) throw new Error(`Azure svarede ${response.status}`);
+    await pc.setRemoteDescription({ type: "answer", sdp: await response.text() });
+    live.idle = setInterval(() => {
+      if (Date.now() - live.last > LIVE_IDLE_SECONDS * 1000) this._stopLive("Live sluttede efter stilhed");
+    }, 5000);
+  }
+
+  _stopLive(notice) {
+    const live = this._live;
+    if (!live) return;
+    this._live = null;
+    clearInterval(live.idle);
+    live.mic?.getTracks().forEach((track) => track.stop());
+    live.channel?.close();
+    live.pc?.close();
+    if (live.audio) live.audio.srcObject = null;
+    live.context?.close?.();
+    if (live.question || live.answer) this._report("idle", live.question, live.answer);
+    if (notice) this._flash(notice);
+    this._render();
+  }
+
+  _meter(stream) {
+    const context = new (window.AudioContext || window.webkitAudioContext)();
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 512;
+    context.createMediaStreamSource(stream).connect(analyser);
+    const data = new Uint8Array(analyser.fftSize);
+    return () => {
+      analyser.getByteTimeDomainData(data);
+      let sum = 0;
+      for (const value of data) sum += ((value - 128) / 128) ** 2;
+      return Math.min(1, Math.sqrt(sum / data.length) * 4);
+    };
+  }
+
+  _send(live, event) {
+    if (live.channel?.readyState === "open") live.channel.send(JSON.stringify(event));
+  }
+
+  _report(state, question, answer) {
+    this._hass.callWS({ type: "ha_agent/live/report", state, question: question || null, answer: answer || null }).catch(() => {});
+  }
+
+  async _onLiveEvent(live, event) {
+    if (this._live !== live) return;
+    live.last = Date.now();
+    switch (event.type) {
+      case "input_audio_buffer.speech_started":
+        Object.assign(live, { mood: "listening", status: "Lytter", question: "…", answer: "", heard: "" });
+        break;
+      case "conversation.item.input_audio_transcription.delta":
+        live.heard = (live.heard || "") + event.delta;
+        live.question = live.heard;
+        break;
+      case "conversation.item.input_audio_transcription.completed":
+        live.question = event.transcript.trim();
+        this._report("thinking", live.question, null);
+        break;
+      case "input_audio_buffer.speech_stopped":
+      case "response.created":
+        Object.assign(live, { mood: "thinking", status: "Tænker" });
+        break;
+      case "response.output_audio_transcript.delta":
+        if (live.newAnswer) Object.assign(live, { answer: "", newAnswer: false });
+        live.answer += event.delta;
+        Object.assign(live, { mood: "speaking", status: "Taler" });
+        break;
+      case "output_audio_buffer.started":
+        Object.assign(live, { mood: "speaking", status: "Taler" });
+        break;
+      case "output_audio_buffer.stopped":
+      case "output_audio_buffer.cleared":
+        Object.assign(live, { mood: "listening", status: "Lytter" });
+        break;
+      case "response.done": {
+        live.newAnswer = true;
+        const calls = (event.response.output || []).filter((item) => item.type === "function_call");
+        if (!calls.length) {
+          if (live.answer) this._report("idle", live.question, live.answer);
+          break;
+        }
+        Object.assign(live, { mood: "thinking", status: "Arbejder" });
+        for (const call of calls) {
+          let output;
+          try {
+            output = await this._hass.callWS({ type: "ha_agent/live/tool", name: call.name, arguments: call.arguments || "{}" });
+          } catch (error) {
+            output = { error: error.message || String(error) };
+          }
+          this._send(live, { type: "conversation.item.create", item: { type: "function_call_output", call_id: call.call_id, output: JSON.stringify(output) } });
+        }
+        this._send(live, { type: "response.create" });
+        break;
+      }
+      case "error":
+        this._flash(`Live: ${event.error?.message || "fejl"}`);
+        break;
+    }
+    this._render();
+  }
+
+  _assist() {
     const action = this.config.tap_action || {
       action: "assist",
       start_listening: true,
       ...(this.config.pipeline_id ? { pipeline_id: this.config.pipeline_id } : {}),
     };
-    this._ripples.push({ born: performance.now() });
     this.dispatchEvent(new CustomEvent("hass-action", {
       bubbles: true,
       composed: true,
@@ -152,20 +309,22 @@ class JarvisCard extends HTMLElement {
 
   _render() {
     const conversation = this._hass.states[this.config.entity];
-    const attrs = conversation ? conversation.attributes : {};
+    const live = this._live;
+    const attrs = live ? { question: live.question, answer: live.answer } : conversation ? conversation.attributes : {};
     const mood = this._mood();
     this._moodName = mood;
     this._el(".name").textContent = this.config.name;
     const status = this._el(".status");
-    status.textContent = conversation ? MOODS[mood].label : `Mangler ${this.config.entity}`;
+    status.textContent = live ? `Live · ${live.status}` : conversation ? MOODS[mood].label : `Mangler ${this.config.entity}`;
     status.style.color = `rgb(${MOODS[mood].color.join(",")})`;
     const age = attrs.answered_at ? (Date.now() - new Date(attrs.answered_at).getTime()) / 1000 : Infinity;
-    const showAnswer = mood === "thinking" || age < ANSWER_SECONDS;
+    const showAnswer = Boolean(live) || mood === "thinking" || age < ANSWER_SECONDS;
     this._el(".question").textContent = attrs.question ? `“${attrs.question}”` : "";
-    this._el(".answer").textContent = mood === "thinking" ? "…" : attrs.answer || "";
+    this._el(".answer").textContent = mood === "thinking" && !attrs.answer ? "…" : attrs.answer || "";
     const speaker = attrs.speaker || this._hass.states[this.config.speaker]?.state;
-    this._el(".where").textContent = speaker && speaker !== "Telefon" ? `🔊 ${speaker}` : "";
-    this._el(".bottom").style.opacity = showAnswer ? 1 : 0;
+    const notice = this._notice && this._notice.until > Date.now() ? this._notice.text : "";
+    this._el(".where").textContent = notice || (live ? "Tryk på kuglen for at stoppe" : speaker && speaker !== "Telefon" ? `🔊 ${speaker}` : "");
+    this._el(".bottom").style.opacity = showAnswer || notice ? 1 : 0;
     this._el(".hint").style.opacity = showAnswer || this.config.tap_action?.action === "none" ? 0 : 0.35;
   }
 
@@ -179,7 +338,8 @@ class JarvisCard extends HTMLElement {
     }
     const mood = MOODS[this._moodName || "idle"];
     for (let i = 0; i < 3; i++) this._color[i] += (mood.color[i] - this._color[i]) * 0.07;
-    this._energy += (mood.energy - this._energy) * 0.07;
+    const level = this._live ? Math.max(this._live.inLevel?.() || 0, this._live.outLevel?.() || 0) : 0;
+    this._energy += (mood.energy + level * 0.8 - this._energy) * 0.07;
     this._spin += 0.004 + this._energy * 0.02;
     if (this._moodName === "listening" && (!this._lastRipple || time - this._lastRipple > 700)) {
       this._lastRipple = time;

@@ -94,9 +94,27 @@ satellite: assist_satellite.x     # optional: shows "listening"
 speaker: select.ha_reply_speaker  # default
 name: JARVIS                      # default
 pipeline_id: 01abc...             # optional: tapping the orb talks to this pipeline
+mode: auto                        # auto (default), live or assist
 ```
 
-Tapping the orb opens Assist and starts listening.
+Tapping the orb starts **Jarvis live** when a realtime deployment is set in the
+options, otherwise it opens Assist and starts listening.
+
+## Jarvis live
+
+A free-flowing voice conversation in the card: you talk, see your words and the
+answer as text, and can interrupt. It uses this device's microphone and speaker.
+Set **Realtime deployment** in the options to an Azure OpenAI realtime deployment
+(for example `gpt-realtime-2.1-mini`) in the same Foundry resource; the
+integration's identity needs a data-plane role on it.
+
+- The browser gets a short-lived key minted with the integration's certificate
+  identity; no long-lived secret reaches the browser.
+- The realtime model gets Home Assistant's Assist tools when **Control Home
+  Assistant** is on. Every tool call is sent back to Home Assistant, which runs
+  only tools its Assist API offers, for the signed-in user.
+- Tap the orb again to end it; it also ends after 90 seconds without speech.
+  Realtime audio is billed per use.
 
 The card shows idle, thinking and speaking from the **Conversation** sensor,
 and listening only when a voice satellite is set.

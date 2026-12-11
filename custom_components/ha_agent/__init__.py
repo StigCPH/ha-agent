@@ -19,6 +19,7 @@ from homeassistant.helpers.event import async_track_state_change_event
 from .auth import AuthenticationError, CertificateIdentity, TokenProvider
 from .client import FoundryClient, ProviderError
 from .const import *
+from .live import LIVE_SCOPE, async_register as register_live
 from .runtime import Runtime
 
 _LOGGER = logging.getLogger(__name__)
@@ -29,6 +30,7 @@ async def _register_card(hass):
     if hass.data.setdefault(DOMAIN + "_card", False):
         return
     hass.data[DOMAIN + "_card"] = True
+    register_live(hass)
     path = Path(__file__).parent / "www" / "jarvis-card.js"
     await hass.http.async_register_static_paths([StaticPathConfig(CARD_URL, str(path), False)])
     version = (await hass.async_add_executor_job(path.stat)).st_mtime_ns
@@ -49,6 +51,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
         raise ConfigEntryNotReady("HA identity is unavailable") from error
     client = FoundryClient(async_get_clientsession(hass), tokens, settings[CONF_PROJECT], settings[CONF_AGENT])
     runtime = Runtime(hass, entry, client)
+    runtime.session = async_get_clientsession(hass)
+    runtime.live_tokens = TokenProvider(runtime.session, identity, scope=LIVE_SCOPE)
     await runtime.load()
     entry.runtime_data = runtime
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = runtime
