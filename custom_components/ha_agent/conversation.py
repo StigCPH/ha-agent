@@ -6,6 +6,7 @@ from homeassistant.components import conversation, tts
 from homeassistant.const import CONF_LLM_HASS_API
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import intent, llm
+from homeassistant.util import dt as dt_util
 import probatio
 
 from .auth import AuthenticationError
@@ -92,6 +93,9 @@ class HAConversation(HAEntity, conversation.ConversationEntity):
         tools = format_tools(chat_log.llm_api)
         response = intent.IntentResponse(language=user_input.language)
         text = ""
+        question = getattr(user_input, "text", None)
+        self._activity(state="thinking", question=question)
+        spoken_in = None
         try:
             for _round in range(MAX_TOOL_ROUNDS):
                 reply = await self.runtime.client.respond(to_input(chat_log.content, user_input.language), tools)
@@ -107,16 +111,28 @@ class HAConversation(HAEntity, conversation.ConversationEntity):
                     break
             else:
                 raise ProviderError("The agent used too many tool rounds; stopped")
-            response.async_set_speech(await self._speak_elsewhere(text, user_input) or text)
+            spoken_in = await self._speak_elsewhere(text, user_input)
+            response.async_set_speech(self._played_note(spoken_in, user_input) if spoken_in else text)
         except (AuthenticationError, ProviderError, ValueError) as error:
-            response.async_set_error(intent.IntentResponseErrorCode.UNKNOWN, str(error))
+            text = str(error)
+            response.async_set_error(intent.IntentResponseErrorCode.UNKNOWN, text)
+        self._activity(state="idle", question=question, answer=text, speaker=spoken_in,
+                       answered_at=dt_util.utcnow().isoformat())
         return conversation.ConversationResult(
             response=response, conversation_id=chat_log.conversation_id,
             continue_conversation=chat_log.continue_conversation,
         )
 
+    def _activity(self, **values):
+        if hasattr(self.runtime, "set_activity"):
+            self.runtime.set_activity(**values)
+
+    @staticmethod
+    def _played_note(name, user_input):
+        return f"Svaret afspilles i {name}." if (user_input.language or "da").startswith("da") else f"Playing the reply in {name}."
+
     async def _speak_elsewhere(self, text, user_input):
-        """Announce the reply on the chosen speaker; returns the short note for the asking device."""
+        """Announce the reply on the chosen speaker; returns the speaker's name when it played."""
         chooser = getattr(self.runtime, "reply_speaker", None)
         target = chooser.target() if chooser else None
         if not target or not text:
@@ -131,4 +147,4 @@ class HAConversation(HAEntity, conversation.ConversationEntity):
         except (HomeAssistantError, ValueError) as error:
             _LOGGER.warning("Reply could not be played on %s: %s", entity_id, error)
             return None
-        return f"Svaret afspilles i {name}." if (user_input.language or "da").startswith("da") else f"Playing the reply in {name}."
+        return name

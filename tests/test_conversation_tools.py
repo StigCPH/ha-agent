@@ -175,3 +175,17 @@ async def test_reply_falls_back_to_the_asking_device_when_the_speaker_fails(monk
     user_input = NS(language="da", extra_system_prompt=None, as_llm_context=lambda domain: NS(domain=domain))
     result = await routed(FakeClient([completed(say("Hej"))]), FakeServices(fail=True))._async_handle_message(user_input, FakeChatLog([]))
     assert result.response.speech["plain"]["speech"] == "Hej"
+
+@pytest.mark.asyncio
+async def test_activity_shows_thinking_then_the_full_answer_and_where_it_played(monkeypatch):
+    from custom_components.ha_agent import conversation as module
+    monkeypatch.setattr(module.tts, "generate_media_source_id", lambda hass, text, engine: "media-source://tts/x")
+    conversation = routed(FakeClient([completed(say("Lampen er slukket."))]), FakeServices())
+    seen = []
+    conversation.runtime.set_activity = lambda **values: seen.append(values)
+    user_input = NS(language="da", text="Er lampen tændt?", extra_system_prompt=None, as_llm_context=lambda domain: NS(domain=domain))
+    await conversation._async_handle_message(user_input, FakeChatLog([]))
+    assert seen[0] == {"state": "thinking", "question": "Er lampen tændt?"}
+    assert {k: seen[1][k] for k in ("state", "question", "answer", "speaker")} == {
+        "state": "idle", "question": "Er lampen tændt?", "answer": "Lampen er slukket.", "speaker": "TV Stue"}
+    assert seen[1]["answered_at"]

@@ -7,7 +7,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, SIGNAL
+from .const import ACTIVITY_SIGNAL, DOMAIN, SIGNAL
 from .plan import plain_text, source_key, task_instructions, validate_plan, PLAN_SCHEMA
 
 class Runtime:
@@ -18,6 +18,12 @@ class Runtime:
         self.attempts: dict[str, str] = {}
         self.last_response: dict[str, Any] = {}
         self.lock = asyncio.Lock()
+        self.activity: dict[str, Any] = {"state": "idle"}
+
+    def set_activity(self, **values):
+        """What the conversation agent is doing now, for the Conversation sensor."""
+        self.activity = values
+        async_dispatcher_send(self.hass, ACTIVITY_SIGNAL + self.entry.entry_id)
 
     async def load(self):
         saved = await self.store.async_load() or {}

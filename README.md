@@ -81,6 +81,23 @@ reply there (a local Piper voice when installed, at 45 % volume) and tells the
 asking device only where it is playing, so a phone can be the microphone and a
 room the loudspeaker. The setting applies to every reply from this agent.
 
+## Jarvis card
+
+The integration serves a dashboard card, `custom:jarvis-card`, and loads it in
+every dashboard; nothing has to be installed. Put it alone in a panel view to
+use a TV as Jarvis' face:
+
+```yaml
+type: custom:jarvis-card
+entity: sensor.ha_conversation   # default
+satellite: assist_satellite.x     # optional: shows "listening"
+speaker: select.ha_reply_speaker  # default
+name: JARVIS                      # default
+```
+
+The card shows idle, thinking and speaking from the **Conversation** sensor,
+and listening only when a voice satellite is set.
+
 ## Credentials and maintenance
 
 The local certificate's expiry is a real lifecycle limit. Rotate its certificate

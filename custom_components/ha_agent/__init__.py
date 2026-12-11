@@ -4,6 +4,10 @@ import logging
 import aiohttp
 import voluptuous as vol
 
+from pathlib import Path
+
+from homeassistant.components.frontend import add_extra_js_url
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
@@ -19,6 +23,16 @@ from .runtime import Runtime
 
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS = [Platform.AI_TASK, Platform.CONVERSATION, Platform.SENSOR, Platform.BUTTON, Platform.SELECT]
+
+async def _register_card(hass):
+    """Serve the Jarvis dashboard card from this integration and load it in every dashboard."""
+    if hass.data.setdefault(DOMAIN + "_card", False):
+        return
+    hass.data[DOMAIN + "_card"] = True
+    path = Path(__file__).parent / "www" / "jarvis-card.js"
+    await hass.http.async_register_static_paths([StaticPathConfig(CARD_URL, str(path), False)])
+    version = (await hass.async_add_executor_job(path.stat)).st_mtime_ns
+    add_extra_js_url(hass, f"{CARD_URL}?v={version}")
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     settings = {**entry.data, **entry.options}
@@ -40,6 +54,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = runtime
     entry.async_on_unload(entry.add_update_listener(_options_updated))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await _register_card(hass)
 
     if not hass.services.has_service(DOMAIN, "analyze_weekplan"):
         async def analyze(call: ServiceCall):

@@ -1,4 +1,15 @@
-# v0.3.0
+# v0.4.0
+
+Jarvis card: an animated orb for a dashboard or TV, shipped with the
+integration and loaded in every dashboard automatically (`type:
+custom:jarvis-card`). It shows whether the agent is idle, listening, thinking
+or speaking, with the latest question and answer. A new **Conversation** sensor
+gives the agent's state (idle/thinking), the latest question and answer, when it
+was answered and on which speaker. Listening needs a voice satellite: set its
+`assist_satellite` entity as the card's `satellite`.
+
+## v0.3.0
+
 
 New **Reply speaker** select: choose where the conversation agent speaks its
 replies. "Telefon" (the default) answers on the asking device as before. Any
