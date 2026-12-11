@@ -1,3 +1,10 @@
+# v0.12.5
+
+- The text shown for what you said uses gpt-4o-transcribe (whisper-1 if the
+  resource refuses it) and knows the names of the people in the house and the
+  exposed devices, so "Louise" no longer turns into another word.
+- The END button in TV mode sits at the top left, away from the phone's own menu bar.
+
 # v0.12.4
 
 - The orb moves by time, not by frames: a 120 Hz phone no longer spins it

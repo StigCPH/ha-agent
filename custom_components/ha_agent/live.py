@@ -24,7 +24,10 @@ from .readtools import READ_TOOL_NAMES, READ_TOOLS, run_read_tool
 from .tv import SCREEN_TOOL, run_screen_tool
 
 LIVE_SCOPE = "https://cognitiveservices.azure.com/.default"
-TRANSCRIBE_MODEL = "whisper-1"
+# The text shown for what you said; Jarvis himself hears the audio. Newer and better with names,
+# with whisper-1 as the fallback where a resource does not offer it.
+TRANSCRIBE_MODELS = ("gpt-4o-transcribe", "whisper-1")
+TRANSCRIBE_MODEL = TRANSCRIBE_MODELS[-1]
 VOICE = "marin"
 VOICES = ["marin", "cedar", "coral", "shimmer", "sage", "alloy", "ash", "ballad", "echo", "verse"]
 INSTRUCTIONS = (
@@ -99,11 +102,25 @@ def realtime_tools(api_instance):
     from .conversation import format_tools
     return [{k: tool[k] for k in ("type", "name", "description", "parameters")} for tool in format_tools(api_instance)]
 
-def session_config(deployment, instructions, tools, voice=VOICE):
+def transcribe_words(hass):
+    """Names the transcription should know: the people in the house and the exposed devices."""
+    names = [state.name for state in hass.states.async_all("person")]
+    names += [state.name for state in hass.states.async_all()
+              if state.domain not in ("person", "sensor", "binary_sensor")
+              and async_should_expose(hass, conversation.DOMAIN, state.entity_id)]
+    seen, words = set(), []
+    for name in names:
+        if name and name.lower() not in seen:
+            seen.add(name.lower())
+            words.append(name)
+    return words[:60]
+
+
+def session_config(deployment, instructions, tools, voice=VOICE, transcribe=TRANSCRIBE_MODEL, words=()):
+    prompt = ", ".join(["Jarvis", *words])[:800]
     return {"type": "realtime", "model": deployment, "instructions": instructions, "tools": tools,
             "tool_choice": "auto",
-            "audio": {"input": {"transcription": {"model": TRANSCRIBE_MODEL, "language": "da",
-                                                  "prompt": "Jarvis, TV-stue, gulvlampe, Sonos"},
+            "audio": {"input": {"transcription": {"model": transcribe, "language": "da", "prompt": prompt},
                                 "turn_detection": {"type": "server_vad", "silence_duration_ms": 600}},
                       "output": {"voice": voice if voice in VOICES else VOICE}}}
 
@@ -162,16 +179,24 @@ async def ws_session(hass, connection, msg):
         if api and api.api_prompt:
             instructions += "\n\n" + api.api_prompt
         token = await runtime.live_tokens.token()
-        async with runtime.session.post(
-            base + "/openai/v1/realtime/client_secrets",
-            headers={"Authorization": "Bearer " + token},
-            json={"session": session_config(deployment, instructions, tools, _voice(runtime))},
-            timeout=aiohttp.ClientTimeout(total=30),
-        ) as response:
-            data = await response.json(content_type=None)
-            if response.status != 200 or not isinstance(data.get("value"), str):
-                reason = (data.get("error") or {}).get("message", "") if isinstance(data, dict) else ""
-                raise HomeAssistantError(f"Azure refused the live session (HTTP {response.status}) {reason[:200]}".strip())
+        words = transcribe_words(hass)
+        models = [m for m in TRANSCRIBE_MODELS if m not in getattr(runtime, "transcribe_refused", set())]
+        for index, model in enumerate(models):
+            async with runtime.session.post(
+                base + "/openai/v1/realtime/client_secrets",
+                headers={"Authorization": "Bearer " + token},
+                json={"session": session_config(deployment, instructions, tools, _voice(runtime), model, words)},
+                timeout=aiohttp.ClientTimeout(total=30),
+            ) as response:
+                data = await response.json(content_type=None)
+            if response.status == 200 and isinstance(data.get("value"), str):
+                break
+            reason = (data.get("error") or {}).get("message", "") if isinstance(data, dict) else ""
+            if response.status == 400 and index < len(models) - 1:
+                # This resource does not offer that transcription model: remember and use the next.
+                runtime.transcribe_refused = getattr(runtime, "transcribe_refused", set()) | {model}
+                continue
+            raise HomeAssistantError(f"Azure refused the live session (HTTP {response.status}) {reason[:200]}".strip())
     except (AuthenticationError, ValueError, aiohttp.ClientError, TimeoutError, HomeAssistantError) as error:
         connection.send_error(msg["id"], "live_unavailable", str(error))
         return

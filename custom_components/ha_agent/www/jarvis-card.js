@@ -107,7 +107,7 @@ class JarvisCard extends HTMLElement {
           max-height: 6.8em; overflow-y: auto; scrollbar-width: none; text-shadow: 0 0 18px rgba(56, 189, 248, 0.35); }
         canvas { cursor: pointer; touch-action: none; -webkit-user-select: none; user-select: none;
           -webkit-touch-callout: none; }
-        .end { position: absolute; right: 4%; bottom: 3%; display: none; background: none; color: inherit;
+        .end { position: absolute; left: 4%; top: 4%; display: none; background: none; color: inherit;
           border: 1px solid rgba(230, 246, 255, 0.5); border-radius: 2em; padding: 0.5em 1.4em;
           font-size: 14px; letter-spacing: 0.15em; cursor: pointer; opacity: 0.8; }
         .hint { position: absolute; left: 0; right: 0; bottom: 6%; text-align: center; pointer-events: none;

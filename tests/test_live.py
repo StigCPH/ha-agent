@@ -28,6 +28,12 @@ def test_session_config_is_danish_with_tools_and_server_turn_detection():
     assert config["audio"]["input"]["transcription"]["language"] == "da"
     assert config["audio"]["input"]["turn_detection"]["type"] == "server_vad"
 
+def test_transcription_knows_the_household_names():
+    config = session_config("d", "i", [], "marin", "gpt-4o-transcribe", ["Louise", "Gulvlampe"])
+    transcription = config["audio"]["input"]["transcription"]
+    assert transcription["model"] == "gpt-4o-transcribe"
+    assert transcription["prompt"] == "Jarvis, Louise, Gulvlampe"
+
 @pytest.mark.asyncio
 async def test_offered_tool_runs_with_parsed_arguments():
     api = FakeApi(result={"success": True, "when": NS})
