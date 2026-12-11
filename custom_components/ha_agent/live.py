@@ -26,8 +26,9 @@ from .tv import SCREEN_TOOL, run_screen_tool
 LIVE_SCOPE = "https://cognitiveservices.azure.com/.default"
 # The text shown for what you said; Jarvis himself hears the audio. Newer and better with names,
 # with whisper-1 as the fallback where a resource does not offer it.
-TRANSCRIBE_MODELS = ("gpt-4o-transcribe", "whisper-1")
-TRANSCRIBE_MODEL = TRANSCRIBE_MODELS[-1]
+# gpt-4o-transcribe was accepted by the resource but delivered no text, so whisper-1 comes first.
+TRANSCRIBE_MODELS = ("whisper-1", "gpt-4o-transcribe")
+TRANSCRIBE_MODEL = TRANSCRIBE_MODELS[0]
 VOICE = "marin"
 VOICES = ["marin", "cedar", "coral", "shimmer", "sage", "alloy", "ash", "ballad", "echo", "verse"]
 INSTRUCTIONS = (
@@ -116,12 +117,15 @@ def transcribe_words(hass):
     return words[:60]
 
 
-def session_config(deployment, instructions, tools, voice=VOICE, transcribe=TRANSCRIBE_MODEL, words=()):
+def session_config(deployment, instructions, tools, voice=VOICE, transcribe=TRANSCRIBE_MODEL, words=(),
+                   push_to_talk=False):
+    """push_to_talk: the page says when a turn ends (button released), not Azure's voice detection."""
     prompt = ", ".join(["Jarvis", *words])[:800]
     return {"type": "realtime", "model": deployment, "instructions": instructions, "tools": tools,
             "tool_choice": "auto",
             "audio": {"input": {"transcription": {"model": transcribe, "language": "da", "prompt": prompt},
-                                "turn_detection": {"type": "server_vad", "silence_duration_ms": 600}},
+                                "turn_detection": None if push_to_talk
+                                else {"type": "server_vad", "silence_duration_ms": 600}},
                       "output": {"voice": voice if voice in VOICES else VOICE}}}
 
 def _runtime(hass):
@@ -159,7 +163,8 @@ def async_register(hass):
     websocket_api.async_register_command(hass, ws_tool)
     websocket_api.async_register_command(hass, ws_report)
 
-@websocket_api.websocket_command({vol.Required("type"): "ha_agent/live/session"})
+@websocket_api.websocket_command({vol.Required("type"): "ha_agent/live/session",
+                                  vol.Optional("push_to_talk", default=False): bool})
 @websocket_api.async_response
 async def ws_session(hass, connection, msg):
     try:
@@ -185,7 +190,8 @@ async def ws_session(hass, connection, msg):
             async with runtime.session.post(
                 base + "/openai/v1/realtime/client_secrets",
                 headers={"Authorization": "Bearer " + token},
-                json={"session": session_config(deployment, instructions, tools, _voice(runtime), model, words)},
+                json={"session": session_config(deployment, instructions, tools, _voice(runtime), model, words,
+                                                       msg["push_to_talk"])},
                 timeout=aiohttp.ClientTimeout(total=30),
             ) as response:
                 data = await response.json(content_type=None)

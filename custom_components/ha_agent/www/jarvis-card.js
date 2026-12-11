@@ -117,6 +117,9 @@ class JarvisCard extends HTMLElement {
         .footer { position: absolute; left: 3%; bottom: 2%; display: flex; align-items: center; gap: 0.8em;
           font-size: 0.9vw; font-size: clamp(10px, 0.9vw, 14px); opacity: 0.3; letter-spacing: 0.1em; }
         ha-card.tv .footer { top: 4%; bottom: auto; left: auto; right: 4%; margin-top: 2.6em; opacity: 0.45; }
+        .stop { display: none; background: none; border: 1px solid currentColor; color: inherit; border-radius: 50%;
+          width: 2.2em; height: 2.2em; font-size: inherit; cursor: pointer; padding: 0; }
+        ha-card.live .stop { display: inline-block; }
         .reload { background: none; border: 1px solid currentColor; color: inherit; border-radius: 50%;
           width: 2.2em; height: 2.2em; font-size: inherit; cursor: pointer; padding: 0; }
         .where { margin-top: 0.7em; font-size: 1.1vw; font-size: clamp(11px, 1.1vw, 18px); opacity: 0.45; letter-spacing: 0.15em; }
@@ -126,7 +129,7 @@ class JarvisCard extends HTMLElement {
         <div class="top"><div class="name"></div><div class="status"></div></div>
         <div class="clock"></div>
         <div class="hint">Tryk på kuglen for at tale</div>
-        <div class="footer"><button class="reload" title="Genindlæs">↻</button><span class="version"></span></div>
+        <div class="footer"><button class="stop" title="Stop Jarvis">■</button><button class="reload" title="Genindlæs">↻</button><span class="version"></span></div>
         <div class="bottom"><div class="question"></div><div class="answer"></div><div class="where"></div></div>
         <button class="end">AFSLUT</button>
       </ha-card>`;
@@ -155,6 +158,7 @@ class JarvisCard extends HTMLElement {
       this._canvas.addEventListener("click", () => this._tap());
     }
     this._el(".reload").addEventListener("click", () => location.reload());
+    this._el(".stop").addEventListener("click", () => this._silence(this._live));
     this._el(".version").textContent = VERSION ? `v${VERSION}` : "";
     this._particles = Array.from({ length: 70 }, () => ({
       angle: Math.random() * Math.PI * 2,
@@ -242,14 +246,48 @@ class JarvisCard extends HTMLElement {
     }
     if (!live || !live.mic || live.held === down) return;
     live.held = down;
-    live.mic.getAudioTracks().forEach((track) => { track.enabled = down; });
     live.last = Date.now();
-    if (down) {
-      this._ripples.push({ born: performance.now() });
-      Object.assign(live, { mood: "listening", status: "Lytter" });
-    } else if (live.mood === "listening") {
-      Object.assign(live, { mood: "thinking", status: "Tænker" });
+    if (!this.config.tv) {
+      live.mic.getAudioTracks().forEach((track) => { track.enabled = down; });
+      return;
     }
+    // TV mode is push to talk: holding the orb always means "I am talking now".
+    clearTimeout(live.release);
+    if (down) {
+      this._silence(live);
+      this._send(live, { type: "input_audio_buffer.clear" });
+      live.pressedAt = Date.now();
+      live.mic.getAudioTracks().forEach((track) => { track.enabled = true; });
+      this._ripples.push({ born: performance.now() });
+      Object.assign(live, { mood: "listening", status: "Lytter", question: "…", answer: "" });
+    } else {
+      const short = Date.now() - live.pressedAt < 300;
+      // Keep the microphone open a moment, so the last word is not cut off.
+      live.release = setTimeout(() => {
+        live.mic.getAudioTracks().forEach((track) => { track.enabled = false; });
+        if (this._live !== live || live.held) return;
+        if (short) {
+          this._send(live, { type: "input_audio_buffer.clear" });
+          Object.assign(live, { mood: "idle", status: "Hold inde for at tale" });
+        } else {
+          this._send(live, { type: "input_audio_buffer.commit" });
+          this._send(live, { type: "response.create" });
+          Object.assign(live, { mood: "thinking", status: "Tænker" });
+        }
+        this._render();
+      }, short ? 0 : 350);
+    }
+    this._render();
+  }
+
+  // Stop what Jarvis is saying or about to say.
+  _silence(live) {
+    if (!live) return;
+    if (live.mood === "speaking" || live.mood === "thinking") {
+      this._send(live, { type: "response.cancel" });
+      this._send(live, { type: "output_audio_buffer.clear" });
+    }
+    Object.assign(live, { mood: "idle", status: "Hold inde for at tale" });
     this._render();
   }
 
@@ -313,7 +351,7 @@ class JarvisCard extends HTMLElement {
     const live = (this._live = { mood: "thinking", question: "", answer: "", status: "Forbinder", last: Date.now() });
     if (this.config.tv) live.tvReady = new Promise((resolve) => { live.tvDone = resolve; });
     this._render();
-    const session = await this._hass.callWS({ type: "ha_agent/live/session" });
+    const session = await this._hass.callWS({ type: "ha_agent/live/session", push_to_talk: !!this.config.tv });
     const pc = (live.pc = new RTCPeerConnection());
     live.audio = this._speaker;
     pc.ontrack = (event) => {
@@ -457,6 +495,9 @@ class JarvisCard extends HTMLElement {
         live.heard = (live.heard || "") + event.delta;
         live.question = live.heard;
         break;
+      case "conversation.item.input_audio_transcription.failed":
+        live.question = "";
+        break;
       case "conversation.item.input_audio_transcription.completed":
         live.question = event.transcript.trim();
         this._report("thinking", live.question, null);
@@ -480,6 +521,7 @@ class JarvisCard extends HTMLElement {
         break;
       case "response.done": {
         live.newAnswer = true;
+        if (event.response.status === "cancelled") break;
         const calls = (event.response.output || []).filter((item) => item.type === "function_call");
         if (!calls.length) {
           if (live.answer) this._report("idle", live.question, live.answer);
@@ -495,7 +537,8 @@ class JarvisCard extends HTMLElement {
           }
           this._send(live, { type: "conversation.item.create", item: { type: "function_call_output", call_id: call.call_id, output: JSON.stringify(output) } });
         }
-        this._send(live, { type: "response.create" });
+        // The user started talking while the tools ran: let them finish instead.
+        if (!live.held) this._send(live, { type: "response.create" });
         break;
       }
       case "error":
@@ -547,6 +590,7 @@ class JarvisCard extends HTMLElement {
       ? (live && live.onTv ? "Hold kuglen inde for at tale · Jarvis svarer på tv'et" : "Forbinder til tv'et …")
       : `Tryk på kuglen for at stoppe${sound}`;
     this._el(".end").style.display = live && this.config.tv ? "block" : "none";
+    this._el("ha-card").classList.toggle("live", !!live);
     this._el(".where").textContent = notice || (live ? liveHint : speaker && speaker !== "Telefon" ? `🔊 ${speaker}` : "");
     this._el(".bottom").style.opacity = showAnswer || notice ? 1 : 0;
     this._el(".hint").style.opacity = showAnswer || (this.config.tap_action && this.config.tap_action.action) === "none" ? 0 : 0.35;

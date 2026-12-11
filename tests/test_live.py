@@ -34,6 +34,11 @@ def test_transcription_knows_the_household_names():
     assert transcription["model"] == "gpt-4o-transcribe"
     assert transcription["prompt"] == "Jarvis, Louise, Gulvlampe"
 
+def test_push_to_talk_leaves_turns_to_the_page_and_whisper_is_the_default():
+    config = session_config("d", "i", [], push_to_talk=True)
+    assert config["audio"]["input"]["turn_detection"] is None
+    assert config["audio"]["input"]["transcription"]["model"] == "whisper-1"
+
 @pytest.mark.asyncio
 async def test_offered_tool_runs_with_parsed_arguments():
     api = FakeApi(result={"success": True, "when": NS})

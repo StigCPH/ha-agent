@@ -1,3 +1,12 @@
+# v0.13.1
+
+- TV mode is real push to talk: holding the orb always means you talk. Pressing
+  it stops Jarvis at once, even mid-sentence, and he answers when you let go.
+- A small ■ button next to ↻ stops what Jarvis is saying. In TV mode both sit
+  at the top right, away from the phone's menu bar.
+- The text of what you said shows again (whisper-1 first; gpt-4o-transcribe
+  delivered no text), still with the household names as hints.
+
 # v0.13.0
 
 - Jarvis can show what he explains on the TV: a picture from Wikipedia with a
