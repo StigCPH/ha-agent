@@ -58,6 +58,18 @@
   .art .words { flex: 2 1 0; font-size: 2.9vh; line-height: 1.6; color: #334155; overflow: hidden; }
   .art h1 { font-family: Georgia, serif; font-weight: 400; font-size: 5vh; color: #0f172a; margin: 0 0 2vh; }
   .art mark { background: #fde68a; color: #0f172a; }
+  #recent { position: absolute; left: 4vw; top: 5vh; width: 34vw; z-index: 2; transition: opacity 0.6s; }
+  #stage.has-windows #recent { opacity: 0; }
+  #recent .ex { margin-bottom: 2.4vh; opacity: 0.35; }
+  #recent .ex:last-child { opacity: 0.7; }
+  #recent .q, .chat .q { color: #7dd3fc; font-size: 2.2vh; letter-spacing: 0.04em; }
+  #recent .a { font-size: 2.2vh; font-weight: 300; line-height: 1.35; max-height: 6vh; overflow: hidden; }
+  .window.chat { background: radial-gradient(ellipse at top left, #0b1a2e 0%, #04070d 80%); }
+  .chat .msgs { position: absolute; top: 7vh; right: 3vw; bottom: 3vh; left: 3vw; display: flex; flex-direction: column;
+    justify-content: flex-end; overflow: hidden; }
+  .chat .q { align-self: flex-end; max-width: 70%; font-size: 3vh; background: rgba(56, 189, 248, 0.12);
+    padding: 1vh 1.6vh; border-radius: 1.4vh; margin: 1.6vh 0 0.8vh; }
+  .chat .a { align-self: flex-start; max-width: 80%; font-size: 3vh; font-weight: 300; line-height: 1.4; }
   .art .img { flex: 1 1 0; margin-left: 3vw; max-height: 60vh; border-radius: 1vh; overflow: hidden; }
   .art .img img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .gal { display: grid; height: 100%; grid-gap: 1.6vh; grid-template-columns: 2fr 1fr 1fr; grid-template-rows: 1fr 1fr; }
@@ -86,7 +98,7 @@
 </style>
 </head>
 <body>
-<div id="stage"><div id="windows"></div><div id="bar"><div id="status"></div><div id="subtitle"></div></div>
+<div id="stage"><div id="recent"></div><div id="windows"></div><div id="bar"><div id="status"></div><div id="subtitle"></div></div>
   <div id="switcher"><div class="label">ÅBNE TING</div><div class="row"></div>
     <div class="hint">◀ ▶ vælger · OK åbner · tilbage-knappen lukker</div></div><div id="orb"></div></div>
 <div id="lost">Forbinder igen …</div>
@@ -186,7 +198,7 @@
       if (entry.key === key) return;
       entry.key = key;
       entry.body.innerHTML = `<div class="pic"><div class="frame">${page.image ? `<img src="${esc(page.image)}">` : ""}
-        <div class="credit">Wikipedia · ${esc(page.title)}</div></div>
+        <div class="credit">Wikimedia · ${esc(page.title)}</div></div>
         <div class="side"><h1>${esc(page.title)}</h1>${side}</div></div>`;
     };
   }
@@ -236,7 +248,7 @@
       box.append(entry.body);
     }
     ({ camera: cameraWindow, value: valueWindow, note: noteWindow, picture: pictureWindow,
-       article: articleWindow, gallery: galleryWindow }[win.kind] || noteWindow)(entry);
+       article: articleWindow, gallery: galleryWindow, chat: chatWindow }[win.kind] || noteWindow)(entry);
     return entry;
   }
 
@@ -276,6 +288,23 @@
 
   // The remote: ◀ ▶ shows what was on screen before, OK opens it, Back goes back.
   let history = [];
+  let exchanges = [];
+
+  function chatWindow(entry) {
+    entry.box.insertAdjacentHTML("beforeend", `<div class="msgs"></div>`);
+    entry.update = () => {
+      const key = JSON.stringify(exchanges);
+      if (entry.key === key) return;
+      entry.key = key;
+      entry.box.querySelector(".msgs").innerHTML = exchanges.slice(-8).map((ex) =>
+        (ex.question ? `<div class="q">${esc(ex.question)}</div>` : "") + `<div class="a">${esc(ex.answer)}</div>`).join("");
+    };
+  }
+
+  function drawRecent() {
+    document.getElementById("recent").innerHTML = exchanges.slice(-3).map((ex) => `<div class="ex">
+      ${ex.question ? `<div class="q">${esc(ex.question)}</div>` : ""}<div class="a">${esc(ex.answer)}</div></div>`).join("");
+  }
   let picked = -1;
   const switcher = document.getElementById("switcher");
   function go(to) {
@@ -393,6 +422,8 @@
       lastConversation = data.conversation;
       makeCard(data.conversation);
       if (card) card.hass = hassFrom(data.conversation);
+      exchanges = data.exchanges || [];
+      drawRecent();
       layout(data.windows || []);
       history = data.history || [];
       showStatus(data.conversation || {});

@@ -45,7 +45,7 @@ MAX_POINTS = 240
 CURVE_HOURS = 6
 NOTE_LENGTH = 400
 HEARTBEAT_SECONDS = 20
-KINDS = ("camera", "value", "note", "picture", "article", "gallery")
+KINDS = ("camera", "value", "note", "picture", "article", "gallery", "chat")
 LOOKUP_KINDS = ("picture", "article", "gallery")
 MAX_POINTS_SHOWN = 5
 MAX_HISTORY = 6
@@ -74,7 +74,8 @@ SCREEN_TOOL = {
                    "cameras exist.",
     "parameters": {"type": "object", "properties": {
         "windows": {"type": "array", "items": {"type": "object", "properties": {
-            "kind": {"type": "string", "enum": list(KINDS)},
+            "kind": {"type": "string", "enum": list(KINDS), "description": "chat shows your conversation "
+                     "with the user so far (when asked to show the conversation)"},
             "name": {"type": "string", "description": "Camera or device name; the title for a note; the topic "
                                                       "for picture, article and gallery"},
             "text": {"type": "string", "description": "Only for note: the text to show"},
@@ -82,6 +83,9 @@ SCREEN_TOOL = {
                        "description": "Only for picture: 3-5 very short points (max 6 words each)"},
             "focus": {"type": "integer", "description": "Only for picture: the point (1-5) you talk about now"},
             "highlight": {"type": "string", "description": "Only for article: the sentence you read aloud"},
+            "image": {"type": "string", "description": "For picture and gallery: an ENGLISH search for a striking, "
+                      "illustrative photo or artwork of the topic (e.g. 'sun plasma', 'tokamak reactor interior'), "
+                      "not a diagram. Leave out to use Wikipedia's own picture"},
         }, "required": ["kind", "name"]}, "description": "Max 4, in the order to show them"},
         "go": {"type": "string", "enum": ["back", "home"],
                "description": "Instead of windows: back to what was shown before, or home (only you)"},
@@ -154,9 +158,13 @@ class TvCanvas:
         """One asked-for window to what will be shown, or a problem to report back."""
         if isinstance(wanted, str):
             wanted = {"kind": "camera", "name": wanted}
+        if isinstance(wanted, dict) and wanted.get("kind") == "chat":
+            wanted = dict(wanted, name=wanted.get("name") or "Samtale")
         if not isinstance(wanted, dict) or wanted.get("kind") not in KINDS or not str(wanted.get("name") or "").strip():
             return None, {"asked": wanted, "problem": f"Each window needs kind ({', '.join(KINDS)}) and name"}
         kind, name = wanted["kind"], str(wanted["name"]).strip()
+        if kind == "chat":
+            return {"kind": "chat", "name": "Samtale"}, None
         if kind == "camera":
             found, candidates = pick_camera(groups, name)
             if found is None:
@@ -166,6 +174,11 @@ class TvCanvas:
             page = await wiki.lookup(self.hass, name, pictures=kind == "gallery")
             if not page:
                 return None, {"asked": name, "problem": "Found nothing on Wikipedia for that topic"}
+            search = str(wanted.get("image") or "").strip()[:100]
+            if search and kind in ("picture", "gallery"):
+                found = await wiki.pictures_of(self.hass, search, 1 if kind == "picture" else wiki.MAX_IMAGES)
+                if found:
+                    page = dict(page, image=found[0]["src"], images=found)
             window = {"kind": kind, "name": page["title"] or name, "topic": name, "page": page}
             if kind == "picture":
                 points = [str(p).strip()[:60] for p in (wanted.get("points") or []) if str(p).strip()]
@@ -346,6 +359,7 @@ class TvCanvas:
         activity = dict(runtime.activity) if runtime else {}
         result = {"conversation": {"state": activity.pop("state", "idle"), "attributes": activity},
                   "windows": shown,
+                  "exchanges": list(getattr(runtime, "exchanges", []) if runtime else []),
                   "history": [{"kind": h[0]["kind"], "title": ", ".join(w["name"] for w in h),
                                "image": (h[0].get("page") or {}).get("image")} for h in self.history]}
         call = self.pending_call

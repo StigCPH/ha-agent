@@ -1,3 +1,11 @@
+# v0.14.0
+
+- Pictures look like pictures: Jarvis asks Wikimedia Commons for a striking photo of the topic
+  (in English, e.g. "sun plasma" for fusion). Photos come before diagrams; Wikipedia's own figure
+  is only the fallback.
+- Follow the conversation on the TV: the last three questions and answers sit faintly at the top
+  left of the home screen, and "vis vores samtale" opens the whole conversation as a window.
+
 # v0.13.1
 
 - TV mode is real push to talk: holding the orb always means you talk. Pressing

@@ -219,3 +219,46 @@ def test_wikipedia_summary_and_pictures():
         {"type": "image", "title": "Fil:B.jpg", "showInGallery": False, "srcset": [{"src": "//u/b.jpg"}]},
     ]}
     assert tv.wiki.from_media_list(media) == [{"src": "https://u/thumb/a.jpg/1280px-a.jpg", "caption": "Over Tromsø"}]
+
+
+def test_exchanges_keep_the_grown_answer_once():
+    from custom_components.ha_agent.runtime import remember_exchange
+    log = remember_exchange([], "Hvad er kold fusion?", "Kold", "t1")
+    log = remember_exchange(log, "Hvad er kold fusion?", "Kold fusion er fusion ved stuetemperatur.", "t2")
+    log = remember_exchange(log, "…", "Kold fusion er fusion ved stuetemperatur.", "t3")
+    log = remember_exchange(log, "Tak", "Selv tak.", "t4")
+    assert [(e["question"], e["answer"]) for e in log] == [
+        ("Hvad er kold fusion?", "Kold fusion er fusion ved stuetemperatur."), ("Tak", "Selv tak.")]
+
+
+def test_commons_photos_come_before_diagrams():
+    data = {"query": {"pages": {
+        "1": {"index": 1, "title": "File:Cold fusion electrolysis.svg",
+              "imageinfo": [{"thumburl": "https://x/a.png", "width": 900, "height": 900, "mime": "image/svg+xml"}]},
+        "2": {"index": 2, "title": "File:Sun corona.jpg",
+              "imageinfo": [{"thumburl": "https://x/b.jpg", "width": 1280, "height": 800, "mime": "image/jpeg"}]},
+        "3": {"index": 3, "title": "File:Tiny.jpg",
+              "imageinfo": [{"thumburl": "https://x/c.jpg", "width": 100, "height": 80, "mime": "image/jpeg"}]}}}}
+    pictures = tv.wiki.from_commons(data, 2)
+    assert [p["src"] for p in pictures] == ["https://x/b.jpg", "https://x/a.png"]
+    assert pictures[0]["caption"] == "Sun corona"
+
+
+@pytest.mark.asyncio
+async def test_picture_uses_the_asked_photo_and_chat_window_shows_exchanges(monkeypatch):
+    item = make(monkeypatch)
+
+    async def lookup(hass, topic, pictures=False):
+        return page()
+
+    async def pictures_of(hass, query, limit=4):
+        return [{"src": "https://x/sun.jpg", "caption": "Sun", "diagram": False}] if query == "sun plasma" else []
+
+    monkeypatch.setattr(tv.wiki, "lookup", lookup)
+    monkeypatch.setattr(tv.wiki, "pictures_of", pictures_of)
+    await item.set_windows([{"kind": "picture", "name": "kold fusion", "image": "sun plasma"}])
+    assert item.snapshot(None)["windows"][0]["page"]["image"] == "https://x/sun.jpg"
+    await item.set_windows([{"kind": "chat"}])
+    runtime = SimpleNamespace(activity={"state": "idle"}, exchanges=[{"question": "Hej", "answer": "Hej!", "at": "t"}])
+    snap = item.snapshot(runtime)
+    assert snap["windows"][0]["kind"] == "chat" and snap["exchanges"][0]["answer"] == "Hej!"

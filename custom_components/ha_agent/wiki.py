@@ -65,6 +65,44 @@ async def _get(session, url):
         return await response.json()
 
 
+COMMONS = "https://commons.wikimedia.org/w/api.php"
+
+
+def from_commons(data, limit=MAX_IMAGES):
+    """Pictures from a Wikimedia Commons file search, best match first; tiny files left out."""
+    pages = sorted((data.get("query") or {}).get("pages", {}).values(), key=lambda p: p.get("index", 0))
+    pictures = []
+    for page in pages:
+        info = (page.get("imageinfo") or [{}])[0]
+        url = info.get("thumburl") or info.get("url")
+        if not url or max(info.get("width") or 0, info.get("height") or 0) < 300:
+            continue
+        mime = info.get("mime") or ""
+        title = (page.get("title") or "").split(":", 1)[-1].rsplit(".", 1)[0].replace("_", " ")
+        pictures.append({"src": url, "caption": title[:120],
+                         "diagram": mime in ("image/svg+xml", "image/png", "image/gif")})
+    # Photos and paintings before diagrams: a drawing of a test tube looks like an old slide on a TV.
+    pictures.sort(key=lambda picture: picture["diagram"])
+    return pictures[:limit]
+
+
+async def pictures_of(hass, query, limit=MAX_IMAGES):
+    """Pictures for a search (best in English, e.g. 'nuclear fusion diagram') from Wikimedia Commons."""
+    key = ("commons", query.strip().casefold(), limit)
+    if key in _cache:
+        return _cache[key]
+    url = (f"{COMMONS}?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit={max(12, limit * 3)}"
+           f"&gsrsearch={quote(query + ' filetype:bitmap|drawing')}&prop=imageinfo&iiprop=url|size|mime"
+           f"&iiurlwidth={WIDTH}")
+    try:
+        found = from_commons(await _get(async_get_clientsession(hass), url) or {}, limit)
+    except (asyncio.TimeoutError, OSError, ValueError, KeyError):
+        found = []
+    if found:
+        _cache[key] = found
+    return found
+
+
 async def lookup(hass, topic, pictures=False):
     """The best Wikipedia page for a topic, or None. With pictures, also up to four of its images."""
     key = (topic.strip().casefold(), pictures)

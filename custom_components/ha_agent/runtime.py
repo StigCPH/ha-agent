@@ -10,6 +10,26 @@ from homeassistant.util import dt as dt_util
 from .const import ACTIVITY_SIGNAL, DOMAIN, SIGNAL
 from .plan import plain_text, source_key, task_instructions, validate_plan, PLAN_SCHEMA
 
+MAX_EXCHANGES = 20
+
+
+def remember_exchange(log, question, answer, at):
+    """Add a finished question and answer to the log. A longer answer to the same question replaces the
+    shorter one, because the page reports the answer again as it grows and after tool calls."""
+    question = (question or "").strip()
+    question = "" if question == "…" else question
+    answer = (answer or "").strip()
+    if not answer:
+        return log
+    if log and log[-1]["answer"] == answer:
+        return log
+    entry = {"question": question, "answer": answer, "at": at}
+    last = log[-1] if log else None
+    if last and (answer.startswith(last["answer"]) or (question and last["question"] == question)):
+        return log[:-1] + [dict(entry, question=question or last["question"])]
+    return (log + [entry])[-MAX_EXCHANGES:]
+
+
 class Runtime:
     def __init__(self, hass: HomeAssistant, entry, client):
         self.hass, self.entry, self.client = hass, entry, client
@@ -19,10 +39,14 @@ class Runtime:
         self.last_response: dict[str, Any] = {}
         self.lock = asyncio.Lock()
         self.activity: dict[str, Any] = {"state": "idle"}
+        self.exchanges: list[dict[str, Any]] = []
 
     def set_activity(self, **values):
         """What the conversation agent is doing now, for the Conversation sensor."""
         self.activity = values
+        if values.get("answer") and values.get("live", "idle") == "idle":
+            self.exchanges = remember_exchange(self.exchanges, values.get("question"), values.get("answer"),
+                                               values.get("answered_at") or dt_util.utcnow().isoformat())
         async_dispatcher_send(self.hass, ACTIVITY_SIGNAL + self.entry.entry_id)
 
     async def load(self):
