@@ -81,7 +81,7 @@ class FakeChatLog:
         self.content[0] = NS(role="system", content="Assist prompt")
         self.content.append(NS(role="user", content="Tænd køkkenet"))
         if api:
-            self.llm_api = NS(tools=self._tools, custom_serializer=llm.selector_serializer)
+            self.llm_api = NS(tools=self._tools, custom_serializer=None)
 
     async def async_add_assistant_content(self, content):
         self.content.append(content)
@@ -107,8 +107,8 @@ def entity(client, options):
 
 @pytest.mark.asyncio
 async def test_turn_runs_assist_tool_and_speaks_the_final_answer():
-    import voluptuous as vol
-    tools = [NS(name="HassTurnOn", description="Turn on", parameters=vol.Schema({vol.Optional("name"): str}))]
+    import probatio
+    tools = [NS(name="HassTurnOn", description="Turn on", parameters=probatio.Schema({probatio.Optional("name"): str}))]
     client = FakeClient([completed(call()), completed(say("Køkkenet er tændt."))])
     chat_log = FakeChatLog(tools)
     user_input = NS(language="da", extra_system_prompt=None, as_llm_context=lambda domain: NS(domain=domain))
@@ -116,6 +116,7 @@ async def test_turn_runs_assist_tool_and_speaks_the_final_answer():
     assert chat_log.provided_api == ["assist"] and chat_log.executed == ["HassTurnOn"]
     assert result.response.speech["plain"]["speech"] == "Køkkenet er tændt."
     assert client.requests[0][1][0]["name"] == "HassTurnOn"
+    assert client.requests[0][1][0]["parameters"]["properties"] == {"name": {"type": "string"}}
     assert client.requests[1][0][-1]["type"] == "function_call_output"
 
 @pytest.mark.asyncio

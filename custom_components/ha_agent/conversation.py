@@ -4,7 +4,7 @@ import json
 from homeassistant.components import conversation
 from homeassistant.const import CONF_LLM_HASS_API
 from homeassistant.helpers import intent, llm
-from voluptuous_openapi import convert
+import probatio
 
 from .auth import AuthenticationError
 from .client import ProviderError
@@ -13,6 +13,7 @@ from .entity import HAEntity
 
 MAX_TOOL_ROUNDS = 10
 HISTORY_TURNS = 10
+UNSUPPORTED_SCHEMA_KEYS = {"oneOf", "anyOf", "allOf", "enum", "not"}
 
 async def async_setup_entry(hass, entry, async_add_entities):
     async_add_entities([HAConversation(entry)])
@@ -21,11 +22,16 @@ def format_tools(llm_api):
     """Home Assistant's Assist tools in the Responses function-tool shape."""
     if llm_api is None:
         return []
-    return [{
-        "type": "function", "name": tool.name, "description": tool.description or "",
-        "parameters": convert(tool.parameters, custom_serializer=llm_api.custom_serializer),
-        "strict": False,
-    } for tool in llm_api.tools]
+    tools = []
+    for tool in llm_api.tools:
+        schema = probatio.to_openapi(
+            tool.parameters, custom_serializer=llm_api.custom_serializer, openapi_version="3.1.0",
+        )
+        # Same as Home Assistant's own OpenAI agent: these top-level keys are not accepted.
+        schema = {k: v for k, v in schema.items() if k not in UNSUPPORTED_SCHEMA_KEYS}
+        tools.append({"type": "function", "name": tool.name, "description": tool.description or "",
+                      "parameters": schema, "strict": False})
+    return tools
 
 def to_input(content, language):
     """Convert the chat log to Responses input items, keeping recent turns only.
