@@ -27,6 +27,7 @@ LIVE_LOG_WARN = ("error", "stop", "tv_failed")
 
 from .auth import AuthenticationError
 from .const import CONF_INSTRUCTIONS, CONF_LIVE_DEPLOYMENT, CONF_PROJECT, CONF_TMDB, DOMAIN, INSTRUCTIONS_MAX
+from .runtime import current_chat
 from .readtools import READ_TOOL_NAMES, READ_TOOLS, run_read_tool
 from .tv import PRESENT_TOOL, SCREEN_TOOL, run_present_tool, run_screen_tool, with_thoughts
 
@@ -79,6 +80,8 @@ ALIAS_TOOL = {
 GREETING = "Samtalen er lige startet. Sig det første, kort og naturligt."
 GREETING_WITH_OWN = ("Samtalen er lige startet. Sig det første nu, kort, og følg præcist brugerens egne "
                      "instrukser for, hvordan du starter:\n{own}")
+
+CARRY_EXCHANGES = 8  # of the conversation going on, given to a new live session
 
 def find_exposed(hass, name):
     """Exposed entities whose name or alias matches name, case-insensitively."""
@@ -181,6 +184,20 @@ def _own_instructions(runtime):
     long = str((getattr(entry, "options", None) or {}).get(CONF_INSTRUCTIONS) or "").strip()[:INSTRUCTIONS_MAX]
     return "\n\n".join(part for part in (long, short) if part)
 
+def _going_on(runtime):
+    """The conversation going on (it is on the TV), so a new live session carries on from it."""
+    chat = current_chat(list(getattr(runtime, "chats", []) or []))
+    if not chat or not chat.get("exchanges"):
+        return ""
+    lines = []
+    for exchange in chat["exchanges"][-CARRY_EXCHANGES:]:
+        if exchange.get("question"):
+            lines.append("Brugeren: " + exchange["question"][:300])
+        lines.append("Dig: " + exchange["answer"][:400])
+    return ("Samtalen fortsætter; den står på tv'et. Det, I har sagt indtil nu (fortsæt herfra, og hils ikke "
+            "igen; vil brugeren begynde forfra, starter JarvisScreen conversation='new' en ny samtale):\n"
+            + "\n".join(lines))
+
 def _greets(runtime):
     entity = getattr(runtime, "live_greeting", None)
     return bool(entity and entity.is_on)
@@ -252,6 +269,9 @@ async def ws_session(hass, connection, msg):
         own = _own_instructions(runtime)
         if own:
             instructions += "\n\nBrugerens egne instrukser til dig (følg dem):\n" + own
+        going = _going_on(runtime)
+        if going:
+            instructions += "\n\n" + going
         if api and api.api_prompt:
             instructions += "\n\n" + api.api_prompt
         token = await runtime.live_tokens.token()
@@ -282,7 +302,7 @@ async def ws_session(hass, connection, msg):
         "calls_url": base + "/openai/v1/realtime/calls", "deployment": deployment,
         # A response's own instructions replace the session's, so the greeting carries both.
         "greeting": (instructions + "\n\n" + (GREETING_WITH_OWN.format(own=own) if own else GREETING))
-                    if _greets(runtime) else None,
+                    if _greets(runtime) and not going else None,
     })
 
 @websocket_api.websocket_command({

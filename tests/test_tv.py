@@ -432,10 +432,13 @@ def test_conversations_split_after_half_an_hour_and_get_a_title_and_icon():
     assert chat_summary(chats[1])["icon"] == "temp"
 
 
-def test_earlier_conversation_opens_and_closes_when_something_new_is_said(monkeypatch):
+def test_earlier_conversation_continues_and_a_new_one_starts_fresh(monkeypatch):
     from datetime import datetime, timedelta, timezone
+    from custom_components.ha_agent.live import _going_on
+    from custom_components.ha_agent.runtime import remember_in_chats
 
     item = make(monkeypatch)
+    item.presentation = None
     now = datetime.now(timezone.utc)
     old = {"id": "old1", "exchanges": [{"question": "Fortæl om Stargate", "answer": "En ring.",
                                        "at": (now - timedelta(days=1)).isoformat()}]}
@@ -445,15 +448,31 @@ def test_earlier_conversation_opens_and_closes_when_something_new_is_said(monkey
     monkeypatch.setattr(tv, "_runtime", lambda hass: runtime)
     snap = item.snapshot(runtime)
     assert snap["chat"]["id"] == "now1" and [c["id"] for c in snap["chats"]] == ["old1"]
+    assert "Hej Stig" in _going_on(runtime)  # a new live session carries on, without a new hello
+
     item.go("chats")
     assert item.snapshot(runtime)["chat_picker"] is True
-    result = item.open_chat(1)
-    assert result["conversation_shown"]["title"] == "Fortæl om Stargate"
+    result = item.open_chat("1")
+    assert result["conversation_shown"]["title"] == "Fortæl om Stargate" and "note" in result
     snap = item.snapshot(runtime)
     assert snap["chat"]["id"] == "old1" and snap["chat"]["old"] and not snap["chat_picker"]
-    later = (datetime.now(timezone.utc) + timedelta(seconds=5)).isoformat()
-    current["exchanges"].append({"question": "Og nu?", "answer": "Nu.", "at": later})
-    assert item.snapshot(runtime)["chat"]["id"] == "now1"
+    assert "En ring." in _going_on(runtime)
+
+    # What is said next belongs to the opened conversation.
+    runtime.chats = remember_in_chats(runtime.chats, "Hvem spillede med?", "Kurt Russell.",
+                                      datetime.now(timezone.utc).isoformat())
+    snap = item.snapshot(runtime)
+    assert snap["chat"]["id"] == "old1" and snap["chat"]["count"] == 2 and not snap["chat"]["old"]
+
+    # "Start en ny chat": an empty conversation, the screen cleared, Jarvis starts fresh.
+    result = item.open_chat("new")
+    assert "note" in result
+    snap = item.snapshot(runtime)
+    assert snap["chat"]["count"] == 0 and _going_on(runtime) == ""
+    assert {c["id"] for c in snap["chats"]} == {"old1", "now1"}
+    runtime.chats = remember_in_chats(runtime.chats, "Hvad er klokken?", "Tolv.",
+                                      datetime.now(timezone.utc).isoformat())
+    assert item.snapshot(runtime)["chat"]["count"] == 1 and len(runtime.chats) == 3
     assert "error" in item.open_chat(4)
 
 

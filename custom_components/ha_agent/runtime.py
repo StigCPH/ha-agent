@@ -51,17 +51,58 @@ def chat_summary(chat):
             "at": exchanges[0]["at"] if exchanges else None, "count": len(exchanges)}
 
 
+def chat_active_at(chat):
+    """When a conversation was last used: its newest exchange, or when it was started or opened again."""
+    times = [_time(chat.get("touched"))]
+    if chat.get("exchanges"):
+        times.append(_time(chat["exchanges"][-1]["at"]))
+    times = [t for t in times if t is not None]
+    return max(times) if times else None
+
+
+def current_chat(chats, now=None):
+    """The conversation going on: the one used last, if that was less than half an hour ago."""
+    now = now or dt_util.utcnow()
+    used = [(chat_active_at(c), c) for c in chats]
+    used = [(t, c) for t, c in used if t is not None and now - t < CHAT_GAP]
+    return max(used, key=lambda pair: pair[0])[1] if used else None
+
+
+def earlier_chats(chats, now=None):
+    """The other conversations that were said something in, the last used first."""
+    current = current_chat(chats, now)
+    others = [c for c in chats if c is not current and c.get("exchanges")]
+    return sorted(others, key=lambda c: chat_active_at(c) or datetime.min.replace(tzinfo=dt_util.UTC), reverse=True)
+
+
+def start_chat(chats, now=None):
+    """A new, empty conversation that the next exchange goes into."""
+    chat = {"id": uuid.uuid4().hex[:8], "exchanges": [], "touched": (now or dt_util.utcnow()).isoformat()}
+    kept = [c for c in chats if c.get("exchanges")]
+    return (kept + [chat])[-MAX_CHATS:], chat
+
+
+def continue_chat(chats, chat_id, now=None):
+    """Make an earlier conversation the one going on; returns None when there is no such conversation."""
+    if not any(c["id"] == chat_id for c in chats):
+        return None
+    when = (now or dt_util.utcnow()).isoformat()
+    return [dict(c, touched=when, continued=when) if c["id"] == chat_id else c for c in chats]
+
+
 def remember_in_chats(chats, question, answer, at, who=None):
-    """Put a finished exchange in its conversation; half an hour of quiet starts a new one."""
-    last = chats[-1] if chats else None
-    then, now = _time(last["exchanges"][-1]["at"]) if last and last["exchanges"] else None, _time(at)
-    if last is None or then is None or now is None or now - then > CHAT_GAP:
-        last = {"id": uuid.uuid4().hex[:8], "exchanges": []}
-        chats = (chats + [last])[-MAX_CHATS:]
-    updated = remember_exchange(last["exchanges"], question, answer, at, who)
-    if updated is last["exchanges"]:
+    """Put a finished exchange in the conversation going on; half an hour of quiet starts a new one."""
+    moment = _time(at)
+    target = current_chat(chats, moment) if moment else None
+    if target is None:
+        target = {"id": uuid.uuid4().hex[:8], "exchanges": []}
+        chats = (chats + [target])[-MAX_CHATS:]
+    updated = remember_exchange(target["exchanges"], question, answer, at, who)
+    if updated is target["exchanges"]:
         return chats
-    return chats[:-1] + [dict(last, exchanges=updated)]
+    changed = dict(target, exchanges=updated)
+    changed.pop("continued", None)  # said something: it is simply the conversation now
+    return [changed if c is target else c for c in chats]
 
 
 def remember_exchange(log, question, answer, at, who=None):

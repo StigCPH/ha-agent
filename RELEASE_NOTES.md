@@ -1,3 +1,11 @@
+# v0.18.3
+
+- One conversation going on: the one on the TV is the one Jarvis is in. A new live session within half an
+  hour carries on from it (Jarvis gets what was said and does not say hello again).
+- Opening an earlier conversation (◀ or "vis mine gamle samtaler") continues it: what you say next belongs
+  to it, and Jarvis knows what was said. Back on the remote returns to the conversation from before.
+- "Start en ny chat" (or "ny samtale") starts a fresh conversation and clears the screen.
+
 # v0.18.2
 
 - Map zoom: ▲ ▼ on the remote zoom the map in and out while it is open; a new map starts where everyone fits.

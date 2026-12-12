@@ -1030,7 +1030,7 @@
     const list = chat ? chat.exchanges.slice() : [];
     const attributes = lastConversation.attributes || {};
     const live = attributes.live || "idle";
-    if (live !== "idle" && !(chat && chat.old)) {
+    if (live !== "idle") {
       const last = list[list.length - 1];
       const question = attributes.question && attributes.question !== "…" ? attributes.question : "";
       if (!last || (question && last.question !== question) || (!question && live === "listening")) {
@@ -1086,7 +1086,7 @@
       + list.map((ex, i) => `<i class="${i === chatFocus ? "on" : ""}" style="top:${height - step * (list.length - 1 - i) - step / 2}px"></i>`).join("");
     if (rail.key !== railHtml) { rail.key = railHtml; rail.innerHTML = railHtml; }
     document.getElementById("chathint").innerHTML = (list.length > 1 ? "▲ ▼ bladr i samtalen&nbsp;&nbsp;·&nbsp;&nbsp;" : "")
-      + (chats.length ? "◀ gamle samtaler" : "") + (chat && chat.old ? "&nbsp;&nbsp;·&nbsp;&nbsp;tilbage = samtalen nu" : "");
+      + (chats.length ? "◀ gamle samtaler" : "") + (chat && chat.old ? "&nbsp;&nbsp;·&nbsp;&nbsp;tilbage = samtalen før" : "");
   }
   function drawChats() {
     stage.classList.toggle("picking", chatPicker);

@@ -37,7 +37,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import pictures, wiki
-from .runtime import CHAT_GAP, chat_summary
+from .runtime import CHAT_GAP, chat_summary, continue_chat, current_chat, earlier_chats, start_chat
 from .const import ACTIVITY_SIGNAL, DOMAIN
 
 TV_SIGNAL = "ha_agent_tv_updated"
@@ -150,8 +150,10 @@ SCREEN_TOOL = {
                    "Use one picture, article or gallery window alone. "
                    "go='back' shows what was on screen before, go='home' closes everything. "
                    "go='chats' shows the user's five earlier conversations as cards to choose from; "
-                   "conversation=N (1 = the newest earlier one, as numbered on the cards) shows that one, "
-                   "conversation=0 goes back to the conversation now. Reading the screen lists them. "
+                   "conversation=N (1 = the newest earlier one, as numbered on the cards) continues that one: it "
+                   "is shown and what is said next belongs to it; conversation='new' starts a fresh conversation "
+                   "and clears the screen ('start en ny chat/samtale'); conversation=0 goes back to the one from "
+                   "before. Reading the screen lists them. "
                    "Leave windows and go out to only read what is shown, what was shown before and which "
                    "cameras exist. When the user moves on to something that has nothing to do with the windows "
                    "on screen, close them (windows=[]) in the same turn; the screen also closes them by itself "
@@ -171,8 +173,9 @@ SCREEN_TOOL = {
                       "illustrative photo or artwork of the topic (e.g. 'sun plasma', 'tokamak reactor interior'), "
                       "not a diagram. Leave out to use Wikipedia's own picture"},
         }, "required": ["kind", "name"]}, "description": "Max 4, in the order to show them"},
-        "conversation": {"type": "integer", "description": "Show an earlier conversation on the TV by its number "
-                         "(1-5), or 0 for the conversation now"},
+        "conversation": {"type": ["integer", "string"], "description": "Continue an earlier conversation by its "
+                         "number (1-5) on the cards; 'new' starts a new conversation (when the user asks for a new "
+                         "chat, conversation or thread); 0 goes back to the conversation from before"},
         "go": {"type": "string", "enum": ["back", "home", "chats"],
                "description": "Instead of windows: back to what was shown before, or home (only you)"},
     }},
@@ -531,15 +534,17 @@ class TvCanvas:
     # --- Conversations: the one now, and earlier ones the user can open again ---
 
     def _chats(self):
-        """(the conversation now or None, earlier ones newest first)."""
+        """(the conversation now or None, earlier ones, the last used first)."""
         runtime = _runtime(self.hass)
         chats = list(getattr(runtime, "chats", []) or [])
-        current = None
-        if chats and chats[-1]["exchanges"]:
-            last = dt_util.parse_datetime(str(chats[-1]["exchanges"][-1]["at"]))
-            if last and dt_util.utcnow() - last < CHAT_GAP:
-                current = chats.pop()
-        return current, [c for c in reversed(chats) if c["exchanges"]][:EARLIER_CHATS]
+        return current_chat(chats), earlier_chats(chats)[:EARLIER_CHATS]
+
+    def _set_chats(self, chats):
+        runtime = _runtime(self.hass)
+        runtime.chats = chats
+        store = getattr(runtime, "chat_store", None)
+        if store is not None:
+            store.async_delay_save(lambda: {"chats": runtime.chats}, 2)
 
     def show_chats(self, open_list=True):
         self.chat_picker = open_list
@@ -547,17 +552,38 @@ class TvCanvas:
         return self.describe()
 
     def open_chat(self, which):
-        """which: a number on the cards (1-5), 0 for the conversation now, or a conversation id."""
+        """which: a number on the cards (1-5) or a conversation id to continue it, "new" for a fresh one,
+        or 0 to go back to the conversation from before an earlier one was opened."""
+        runtime = _runtime(self.hass)
+        chats = list(getattr(runtime, "chats", []) or [])
         current, earlier = self._chats()
-        if which in (0, "current"):
-            self.chat_view = None
-        elif isinstance(which, int) and not isinstance(which, bool) and 1 <= which <= len(earlier):
-            self.chat_view = earlier[which - 1]["id"]
-        elif isinstance(which, str) and any(c["id"] == which for c in earlier):
-            self.chat_view = which
+        note = None
+        if isinstance(which, str) and which.strip().isdigit():
+            which = int(which.strip())
+        if which in ("new", "ny"):
+            chats, _ = start_chat(chats)
+            self._chat_before = None
+            note = ("A new conversation has started and the screen is cleared. What was said before in this "
+                    "session belongs to the old one: do not refer to it unless the user asks.")
         else:
-            return {"error": f"There are {len(earlier)} earlier conversations"}
-        self.chat_view_since = dt_util.utcnow().isoformat()
+            if which in (0, "current"):
+                chosen = getattr(self, "_chat_before", None)
+                if not chosen or not any(c["id"] == chosen for c in chats):
+                    self.chat_picker = False
+                    async_dispatcher_send(self.hass, TV_SIGNAL)
+                    return self.describe()
+            elif isinstance(which, int) and not isinstance(which, bool) and 1 <= which <= len(earlier):
+                chosen = earlier[which - 1]["id"]
+            elif isinstance(which, str) and any(c["id"] == which for c in earlier):
+                chosen = which
+            else:
+                return {"error": f"There are {len(earlier)} earlier conversations"}
+            self._chat_before = None if which in (0, "current") else (current["id"] if current else None)
+            chats = continue_chat(chats, chosen)
+            if which not in (0, "current"):
+                note = ("This earlier conversation goes on now: what the user says next belongs to it. Its "
+                        "exchanges so far are under conversation_shown; carry on from them.")
+        self._set_chats(chats)
         self.chat_picker = False
         self.presentation = None
         if self.windows:
@@ -565,16 +591,16 @@ class TvCanvas:
             self.windows = []
             self._watch()
         async_dispatcher_send(self.hass, TV_SIGNAL)
-        return self.describe()
+        result = self.describe()
+        if note:
+            result["note"] = note
+        return result
 
     def _shown_chat(self):
-        """The conversation on the home screen: an opened earlier one, until something new is said."""
+        """The conversation on the home screen (the one going on), whether it was opened again, and the earlier ones."""
         current, earlier = self._chats()
-        view = getattr(self, "chat_view", None)
-        chosen = next((c for c in earlier if c["id"] == view), None) if view else None
-        if chosen and current and str(current["exchanges"][-1]["at"]) > getattr(self, "chat_view_since", ""):
-            self.chat_view, chosen = None, None
-        return (chosen or current), bool(chosen), earlier
+        reopened = bool(current and current.get("continued"))
+        return current, reopened, earlier
 
     def go(self, where):
         """Back to the screen before, home (only the orb), or to one remembered screen by number."""
