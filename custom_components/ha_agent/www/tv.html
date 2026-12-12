@@ -4,102 +4,212 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Jarvis</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<!-- Written for a 2019 TV browser too: no inset, gap in flex, clamp, optional chaining or spread. -->
 <style>
-  html, body { margin: 0; height: 100%; background: #04070d; overflow: hidden; cursor: none;
-    font-family: "Segoe UI", Roboto, system-ui, sans-serif; color: #e6f6ff; }
-  #stage { position: absolute; top: 0; right: 0; bottom: 0; left: 0; }
-  #windows { position: absolute; top: 0; right: 0; bottom: 15vh; left: 0; display: none; grid-gap: 1.6vh;
-    padding: 3vh 3vw 2vh; box-sizing: border-box; }
-  #stage.has-windows #windows { display: grid; }
-  #windows.n1 { grid-template: 1fr / 1fr; }
-  #windows.n2 { grid-template: 1fr 1fr / 1fr; }
-  #windows.n3, #windows.n4 { grid-template: 1fr 1fr / 1fr 1fr; }
-  #orb { position: absolute; top: 0; right: 0; bottom: 0; left: 0; transition: all 0.8s ease; }
-  #stage.has-windows #orb { top: auto; left: auto; right: 1.5vw; bottom: 0.5vh; width: 14vh; height: 14vh; }
-  #bar { position: absolute; left: 0; right: 0; bottom: 0; height: 15vh; display: none; align-items: center;
-    padding: 0 20vh 0 3vw; box-sizing: border-box; border-top: 1px solid rgba(125, 211, 252, 0.16); }
-  #stage.has-windows #bar { display: flex; }
-  #status { width: 9vw; font-size: 1.9vh; letter-spacing: 0.3em; color: #38bdf8; flex: 0 0 auto; }
-  #status.listening { color: #34d399; }
-  #status.thinking { color: #a78bfa; }
-  #subtitle { flex: 1 1 auto; font-size: 3.2vh; font-weight: 300; line-height: 1.3; max-height: 8.4vh; overflow: hidden; }
+  html, body { margin: 0; height: 100%; background: #03070d; overflow: hidden; cursor: none;
+    font-family: "Space Grotesk", "Segoe UI", Roboto, sans-serif; color: #e6f6ff; }
+  .mono { font-family: "JetBrains Mono", Consolas, monospace; letter-spacing: 0.18em; text-transform: uppercase; }
+  .fill { position: absolute; top: 0; right: 0; bottom: 0; left: 0; }
+  #stage { position: absolute; top: 0; right: 0; bottom: 0; left: 0;
+    background-image: radial-gradient(rgba(95, 212, 255, 0.07) 1px, transparent 1px); background-size: 3.4vh 3.4vh; }
+
+  /* Top line: who, what, when */
+  #top { position: absolute; left: 0; right: 0; top: 0; height: 6.4vh; border-bottom: 1px solid rgba(95, 212, 255, 0.22); }
+  #top:after { content: ""; position: absolute; left: 0; right: 0; bottom: -1vh; height: 1vh;
+    background-image: linear-gradient(90deg, rgba(95, 212, 255, 0.45) 1px, transparent 1px); background-size: 4.4vh 1vh; }
+  #top .who { position: absolute; left: 4vw; top: 2.2vh; font-size: 1.4vh; color: #8fb3c9; }
+  #top .who b { color: #5fd4ff; font-weight: 500; margin-right: 1.6vw; }
+  #clock { position: absolute; right: 3vw; top: 2.2vh; font-size: 1.4vh; color: #8fb3c9; }
+
+  /* The list of what is going on in the house (music) */
+  #rail { position: absolute; right: 2.5vw; top: 10vh; width: 12vw; opacity: 0; transition: opacity 0.6s; z-index: 3; }
+  #rail.on { opacity: 1; }
+  #rail .head { font-size: 1.2vh; color: #8fb3c9; margin-bottom: 1.4vh; }
+  .mod { padding: 1.3vh 1vw; border-left: 2px solid #5fd4ff; background: rgba(8, 22, 36, 0.7); margin-bottom: 1.2vh;
+    animation: pop 0.6s both; }
+  .mod .app { font-size: 1.15vh; color: #5fd4ff; }
+  .mod .what { font-size: 2vh; margin-top: 0.5vh; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mod .where { font-size: 1.4vh; color: #8fb3c9; margin-top: 0.3vh; }
+  .eq { float: right; height: 1.8vh; }
+  .eq i { display: inline-block; width: 0.35vh; height: 1.8vh; margin-left: 0.25vh; background: #5fd4ff;
+    transform-origin: bottom; animation: eq 1.1s infinite ease-in-out; }
+  .eq i:nth-child(2) { animation-delay: 0.3s; } .eq i:nth-child(3) { animation-delay: 0.6s; }
+
+  /* Jarvis himself: big on the home screen, small at the bottom left while something is shown */
+  #orb { position: absolute; top: 0; right: 0; bottom: 0; left: 0; transition: all 0.9s cubic-bezier(0.2, 0.8, 0.2, 1); }
   #orb jarvis-card { position: absolute; top: 0; right: 0; bottom: 0; left: 0; }
-  .window { position: relative; background: #000; border-radius: 1.2vh; overflow: hidden; min-height: 0;
-    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35), 0 0 3vh rgba(56, 189, 248, 0.15); animation: open 0.6s ease; }
+  #stage.busy #orb { top: auto; right: auto; left: 2.5vw; bottom: 2vh; width: 14vh; height: 14vh; }
+
+  /* What Jarvis says, under everything */
+  #bar { position: absolute; left: 0; right: 0; bottom: 0; height: 18vh; display: none; padding: 3vh 4vw 0 calc(14vh + 4.5vw);
+    box-sizing: border-box; }
+  #stage.busy #bar { display: block; }
+  #status { font-size: 1.3vh; color: #5fd4ff; margin-bottom: 1vh; }
+  #status.listening { color: #3ee0a8; } #status.thinking { color: #a78bfa; } #status.speaking { color: #ffb547; }
+  #subtitle { font-size: 3.1vh; font-weight: 300; line-height: 1.35; max-height: 8.4vh; overflow: hidden; }
+  #chapters { display: none; margin-top: 1.4vh; }
+  #stage.presenting #chapters { display: block; }
+  #chapters .line { height: 2px; background: rgba(95, 212, 255, 0.15); margin-bottom: 1.2vh; }
+  #chapters .line div { height: 2px; background: #ffb547; width: 0; transition: width 1s; }
+  #chapters span { font-size: 1.2vh; color: #5a7a8c; margin-right: 2.4vw; }
+  #chapters span.done { color: #5fd4ff; } #chapters span.now { color: #ffb547; }
+
+  /* Windows: one in focus, the others pushed back to the left */
+  #windows { position: absolute; top: 10vh; left: 4vw; right: 17vw; bottom: 19vh; display: none; perspective: 2200px; }
+  #stage.has-windows #windows { display: block; }
+  .window { position: absolute; top: 0; left: 0; width: 100%; height: 100%; box-sizing: border-box;
+    border: 1px solid rgba(95, 212, 255, 0.45); background: rgba(6, 18, 30, 0.88);
+    box-shadow: 0 3vh 9vh rgba(0, 0, 0, 0.55), 0 0 6vh rgba(95, 212, 255, 0.12);
+    transition: all 0.9s cubic-bezier(0.2, 0.8, 0.2, 1); animation: depth 1s backwards cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .window .inner { position: absolute; top: 0; right: 0; bottom: 0; left: 0; overflow: hidden; }
+  #windows.many .window.slot0 { left: 24%; width: 76%; }
+  #windows.many .window.back { left: 0; width: 20%; height: 30%; opacity: 0.45;
+    transform: rotateY(22deg); transform-origin: left center; box-shadow: none; }
+  #windows .window.slot1 { top: 0; } #windows .window.slot2 { top: 35%; } #windows .window.slot3 { top: 70%; }
+  .window.back .title { font-size: 1.1vh; }
+  .c { position: absolute; width: 2.6vh; height: 2.6vh; border: 0 solid #5fd4ff; z-index: 2; }
+  .c.tl { top: -2px; left: -2px; border-width: 2px 0 0 2px; } .c.tr { top: -2px; right: -2px; border-width: 2px 2px 0 0; }
+  .c.bl { bottom: -2px; left: -2px; border-width: 0 0 2px 2px; } .c.br { bottom: -2px; right: -2px; border-width: 0 2px 2px 0; }
+  .scan { position: absolute; left: 0; right: 0; height: 18%; z-index: 1; pointer-events: none;
+    background: linear-gradient(180deg, rgba(95, 212, 255, 0), rgba(95, 212, 255, 0.12), rgba(95, 212, 255, 0));
+    animation: scan 1.8s 0.4s ease-in-out 1 both; }
   .window img { width: 100%; height: 100%; object-fit: contain; display: block; }
-  .window .title { position: absolute; left: 1.4vh; top: 1.2vh; font-size: 2.2vh; letter-spacing: 0.25em;
-    text-transform: uppercase; padding: 0.4vh 1vh; border-radius: 0.6vh; background: rgba(4, 7, 13, 0.6); }
-  .window .offline { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: flex; align-items: center; justify-content: center;
-    font-size: 2.6vh; letter-spacing: 0.2em; opacity: 0.6; }
-  .window.value, .window.note { background: radial-gradient(ellipse at top left, #0b1a2e 0%, #04070d 80%); }
-  .value .number { position: absolute; left: 0; right: 0; top: 22%; text-align: center; font-weight: 200;
-    font-size: 13vh; font-variant-numeric: tabular-nums; text-shadow: 0 0 3vh rgba(56, 189, 248, 0.45); }
-  .value .number small { font-size: 0.35em; opacity: 0.6; margin-left: 0.2em; }
-  .value svg { position: absolute; left: 3%; right: 3%; bottom: 6%; width: 94%; height: 34%; overflow: visible; }
-  .value .range { position: absolute; right: 3%; bottom: 1.5%; font-size: 1.6vh; opacity: 0.45; }
-  .note .text { position: absolute; top: 7vh; right: 3vh; bottom: 3vh; left: 3vh; font-size: 3.2vh; line-height: 1.4; font-weight: 300;
-    white-space: pre-wrap; overflow: hidden; }
-  .window.picture, .window.article, .window.gallery { background: none; box-shadow: none; overflow: visible; }
-  .picture .title, .article > .title, .gallery > .title { display: none; }
+  .window .title { position: absolute; left: 2vh; top: 1.6vh; font-size: 1.4vh; color: #5fd4ff; z-index: 2;
+    padding: 0.4vh 0.8vh; background: rgba(3, 7, 13, 0.65); }
+  .window .offline { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: flex; align-items: center;
+    justify-content: center; font-size: 2.4vh; color: #8fb3c9; }
+  .value .number { position: absolute; left: 0; right: 0; top: 20%; text-align: center; font-weight: 300;
+    font-size: 14vh; font-variant-numeric: tabular-nums; text-shadow: 0 0 4vh rgba(95, 212, 255, 0.45); }
+  .window.back .number { font-size: 5vh; }
+  .value .number small { font-size: 0.35em; color: #8fb3c9; margin-left: 0.2em; }
+  .value svg { position: absolute; left: 3%; right: 3%; bottom: 8%; width: 94%; height: 32%; overflow: visible; }
+  .value .range { position: absolute; right: 3%; bottom: 2%; font-size: 1.5vh; color: #8fb3c9; }
+  .note .text, .chat .msgs { position: absolute; top: 7vh; right: 3vw; bottom: 3vh; left: 3vw; }
+  .note .text { font-size: 3.2vh; line-height: 1.45; font-weight: 300; white-space: pre-wrap; overflow: hidden; }
   .pic { display: flex; height: 100%; }
-  .pic .frame { flex: 3 1 0; border-radius: 1.4vh; overflow: hidden; background: #0b1a2e; position: relative;
-    box-shadow: 0 0 0 1px rgba(125, 211, 252, 0.2); }
-  .pic .frame img, .gal img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .pic .side { flex: 2 1 0; padding: 0 1vw 0 4vw; display: flex; flex-direction: column; justify-content: center; }
-  .pic h1 { font-size: 6vh; font-weight: 300; margin: 0 0 3vh; }
-  .pic .point { font-size: 3.4vh; margin: 1.3vh 0; opacity: 0.45; transition: opacity 0.5s, color 0.5s; }
-  .pic .point.on { opacity: 1; color: #7dd3fc; }
-  .pic .lead { font-size: 2.8vh; font-weight: 300; line-height: 1.45; opacity: 0.85; }
-  .credit { position: absolute; left: 1.2vh; bottom: 1vh; font-size: 1.5vh; opacity: 0.7;
-    background: rgba(4, 7, 13, 0.6); padding: 0.3vh 0.8vh; border-radius: 0.5vh; }
-  .art { height: 100%; background: #f8fafc; color: #0f172a; border-radius: 1.4vh; overflow: hidden; position: relative; }
-  .art .url { background: #e2e8f0; color: #475569; font-size: 1.8vh; padding: 1vh 2vh; }
+  .pic .frame { flex: 3 1 0; position: relative; overflow: hidden; background: #0b1a2e; }
+  .pic .frame img, .gal img { width: 100%; height: 100%; object-fit: cover; display: block; animation: kb 24s ease-out both; }
+  .pic .side { flex: 2 1 0; padding: 0 3vw; display: flex; flex-direction: column; justify-content: center; }
+  .pic h1 { font-size: 5.4vh; font-weight: 400; margin: 0 0 3vh; }
+  .pic .point { font-size: 3vh; margin: 1.2vh 0; padding: 0.6vh 1vh; color: rgba(230, 246, 255, 0.45);
+    border-left: 2px solid transparent; transition: all 0.5s; }
+  .pic .point.on { color: #fff; border-left-color: #ffb547; background: rgba(255, 181, 71, 0.08); }
+  .pic .lead { font-size: 2.6vh; font-weight: 300; line-height: 1.5; color: #b9d3e2; }
+  .credit { position: absolute; left: 1.4vh; bottom: 1.2vh; font-size: 1.3vh; color: #b9d3e2; z-index: 2;
+    background: rgba(3, 7, 13, 0.65); padding: 0.3vh 0.8vh; }
+  .art { height: 100%; position: relative; }
+  .art .url { font-size: 1.3vh; color: #8fb3c9; padding: 2vh 3vw 0; }
   .art .body { display: flex; padding: 3vh 3vw; height: 100%; box-sizing: border-box; }
-  .art .words { flex: 2 1 0; font-size: 2.9vh; line-height: 1.6; color: #334155; overflow: hidden; }
-  .art h1 { font-family: Georgia, serif; font-weight: 400; font-size: 5vh; color: #0f172a; margin: 0 0 2vh; }
-  .art mark { background: #fde68a; color: #0f172a; }
-  #recent { position: absolute; left: 4vw; top: 5vh; width: 34vw; z-index: 2; transition: opacity 0.6s; }
-  #stage.has-windows #recent { opacity: 0; }
-  #recent .ex { margin-bottom: 2.4vh; opacity: 0.35; }
-  #recent .ex:last-child { opacity: 0.7; }
-  #recent .q, .chat .q { color: #7dd3fc; font-size: 2.2vh; letter-spacing: 0.04em; }
-  #recent .a { font-size: 2.2vh; font-weight: 300; line-height: 1.35; max-height: 6vh; overflow: hidden; }
-  .window.chat { background: radial-gradient(ellipse at top left, #0b1a2e 0%, #04070d 80%); }
-  .chat .msgs { position: absolute; top: 7vh; right: 3vw; bottom: 3vh; left: 3vw; display: flex; flex-direction: column;
-    justify-content: flex-end; overflow: hidden; }
-  .chat .q { align-self: flex-end; max-width: 70%; font-size: 3vh; background: rgba(56, 189, 248, 0.12);
-    padding: 1vh 1.6vh; border-radius: 1.4vh; margin: 1.6vh 0 0.8vh; }
-  .chat .a { align-self: flex-start; max-width: 80%; font-size: 3vh; font-weight: 300; line-height: 1.4; }
-  .art .img { flex: 1 1 0; margin-left: 3vw; max-height: 60vh; border-radius: 1vh; overflow: hidden; }
+  .art .words { flex: 2 1 0; font-size: 2.7vh; font-weight: 300; line-height: 1.6; color: #b9d3e2; overflow: hidden; }
+  .art h1 { font-weight: 400; font-size: 5vh; color: #e6f6ff; margin: 0 0 2vh; }
+  .art mark { background: rgba(255, 181, 71, 0.16); color: #fff; box-shadow: inset 2px 0 0 #ffb547; }
+  .art .img { flex: 1 1 0; margin-left: 3vw; max-height: 55vh; overflow: hidden; }
   .art .img img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .gal { display: grid; height: 100%; grid-gap: 1.6vh; grid-template-columns: 2fr 1fr 1fr; grid-template-rows: 1fr 1fr; }
-  .gal .cell { position: relative; border-radius: 1.2vh; overflow: hidden; background: #0b1a2e; }
+  .gal { display: grid; height: 100%; grid-gap: 1vh; grid-template-columns: 2fr 1fr 1fr; grid-template-rows: 1fr 1fr; }
+  .gal .cell { position: relative; overflow: hidden; background: #0b1a2e; }
   .gal .cell:first-child { grid-row: span 2; }
   .gal.n1 { grid-template-columns: 1fr; grid-template-rows: 1fr; }
   .gal.n2 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr; }
   .gal.n2 .cell:first-child, .gal.n1 .cell:first-child { grid-row: auto; }
   .gal.n3 { grid-template-columns: 2fr 1fr; }
   .gal.n4 .cell:last-child { grid-column: span 2; }
-  #switcher { position: absolute; top: 0; right: 0; bottom: 15vh; left: 0; display: none; flex-direction: column;
-    align-items: center; justify-content: center; background: rgba(4, 7, 13, 0.82); }
+  .chat .msgs { display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; }
+  .chat .q { align-self: flex-end; max-width: 70%; font-size: 2.8vh; color: #7dd3fc; background: rgba(95, 212, 255, 0.1);
+    padding: 1vh 1.6vh; margin: 1.6vh 0 0.8vh; }
+  .chat .a { align-self: flex-start; max-width: 80%; font-size: 2.8vh; font-weight: 300; line-height: 1.4; }
+
+  /* The home screen's last exchanges */
+  #recent { position: absolute; left: 4vw; top: 10vh; width: 32vw; z-index: 2; transition: opacity 0.6s; }
+  #stage.busy #recent { opacity: 0; }
+  #recent .ex { margin-bottom: 2.4vh; opacity: 0.35; }
+  #recent .ex:last-child { opacity: 0.75; }
+  #recent .q { color: #7dd3fc; font-size: 2vh; }
+  #recent .a { font-size: 2vh; font-weight: 300; line-height: 1.35; max-height: 5.6vh; overflow: hidden; }
+
+  /* Presentations: one chapter at a time, the one before pushed back into the dark */
+  #present { position: absolute; top: 8vh; left: 4vw; right: 17vw; bottom: 19vh; display: none; perspective: 2200px; }
+  #stage.presenting #present { display: block; }
+  #stage.presenting #windows { display: none; }
+  .scene { position: absolute; top: 0; right: 0; bottom: 0; left: 0; transform-origin: left center;
+    animation: depth 1.1s backwards cubic-bezier(0.2, 0.8, 0.2, 1); transition: all 1.2s cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .scene.gone { transform: translateX(-10vw) rotateY(28deg) scale(0.8); opacity: 0.1; }
+  .scene .kicker { font-size: 1.4vh; color: #ffb547; }
+  .scene h1 { margin: 0.8vh 0 0; font-size: 5.6vh; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .scene .vis { position: absolute; left: 0; top: 12vh; bottom: 0; width: 60%; }
+  .scene.solo .vis { display: none; }
+  .scene .photo { position: absolute; left: 0; right: 0; top: 0; bottom: 0; overflow: hidden;
+    border: 1px solid rgba(95, 212, 255, 0.45); background: #071422; }
+  .scene.has-line .photo, .scene.has-line .bigbox { bottom: 13vh; }
+  .scene .photo img { width: 100%; height: 100%; object-fit: cover; display: block; animation: kb 30s ease-out both; }
+  .scene .photo img.tall { object-fit: contain; animation: none; }
+  .scene .photo .wait { position: absolute; left: 0; right: 0; top: 46%; text-align: center; font-size: 1.4vh; color: #5fd4ff;
+    animation: blink 1.2s infinite; }
+  .scene .bigbox { position: absolute; left: 0; right: 0; top: 0; bottom: 0; display: flex; flex-direction: column;
+    justify-content: center; }
+  .scene.has-photo .bigbox { top: 2vh; bottom: auto; left: 2vh; right: auto; padding: 1.4vh 2vh; z-index: 2;
+    background: rgba(3, 7, 13, 0.75); border-left: 2px solid #ffb547; }
+  .big { font-size: 17vh; font-weight: 300; line-height: 1; letter-spacing: -0.03em; text-shadow: 0 0 4vh rgba(95, 212, 255, 0.45);
+    animation: fade 0.8s 0.6s both; }
+  .scene.has-photo .big { font-size: 7vh; }
+  .big small { font-size: 0.32em; color: #8fb3c9; margin-left: 0.3em; letter-spacing: 0; }
+  .biglabel { font-size: 2.4vh; font-weight: 300; color: #b9d3e2; margin-top: 1vh; }
+  .timeline { position: absolute; left: 0; right: 0; bottom: 0; height: 11vh; }
+  .scene.no-photo.no-big .timeline { height: 60%; }
+  .timeline .axis { position: absolute; left: 0; right: 0; bottom: 3vh; height: 1px; background: rgba(95, 212, 255, 0.4); }
+  .timeline .yr { position: absolute; bottom: 0.4vh; font-size: 1.2vh; color: #8fb3c9; }
+  .timeline .bar { position: absolute; height: 1.6vh; background: #5fd4ff; transform-origin: left;
+    animation: growx 1.2s both cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .timeline .bar.last, .timeline .dot.last { background: #ffb547; }
+  .timeline .dot { position: absolute; width: 1.4vh; height: 1.4vh; margin-left: -0.7vh; transform: rotate(45deg);
+    background: #5fd4ff; animation: fade 0.5s both; }
+  .timeline .lab { position: absolute; font-size: 1.5vh; color: #e6f6ff; white-space: nowrap; animation: fade 0.5s both; }
+  .scene .facts { position: absolute; left: 64%; right: 0; top: 12vh; }
+  .scene.solo .facts { left: 0; right: 30%; }
+  .fact { position: relative; padding: 1.8vh 1.4vw; margin-bottom: 2vh; border: 1px solid rgba(95, 212, 255, 0.4);
+    background: rgba(8, 22, 36, 0.85); opacity: 0; transform: translateX(2vw);
+    transition: opacity 0.6s, transform 0.6s, border-color 0.6s, background 0.6s; }
+  .fact.on { opacity: 1; transform: none; }
+  .fact.now { border-color: #ffb547; background: rgba(40, 28, 8, 0.6); box-shadow: 0 0 4vh rgba(255, 181, 71, 0.15); }
+  .fact .v { font-size: 5vh; font-weight: 300; line-height: 1; }
+  .fact .l { font-size: 1.9vh; line-height: 1.4; color: #b9d3e2; margin-top: 0.8vh; }
+  .fact .lead { position: absolute; right: 100%; top: 50%; height: 1px; width: 0; background: #5fd4ff; transition: width 0.5s 0.3s; }
+  .fact.on .lead { width: 4vw; }
+  .fact.now .lead { background: #ffb547; }
+  .scene.solo .fact .lead { display: none; }
+
+  #switcher { position: absolute; top: 0; right: 0; bottom: 18vh; left: 0; display: none; flex-direction: column;
+    align-items: center; justify-content: center; background: rgba(3, 7, 13, 0.88); z-index: 4; }
   #switcher.open { display: flex; }
-  #switcher .label { font-size: 1.9vh; letter-spacing: 0.35em; opacity: 0.7; margin-bottom: 4vh; }
+  #switcher .label { font-size: 1.6vh; color: #8fb3c9; margin-bottom: 4vh; }
   #switcher .row { display: flex; }
-  #switcher .item { width: 15vw; margin: 0 1vw; opacity: 0.6; transition: transform 0.3s, opacity 0.3s; }
-  #switcher .item.on { opacity: 1; transform: scale(1.12); }
-  #switcher .thumb { height: 17vh; border-radius: 1.2vh; background: #0b1a2e center / cover no-repeat;
-    box-shadow: 0 0 0 1px rgba(125, 211, 252, 0.25); display: flex; align-items: center; justify-content: center;
-    font-size: 6vh; font-weight: 200; }
-  #switcher .item.on .thumb { box-shadow: 0 0 0 0.35vh #7dd3fc, 0 0 4vh rgba(56, 189, 248, 0.45); }
-  #switcher .name { font-size: 2.2vh; margin-top: 1.4vh; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #switcher .hint { font-size: 2vh; opacity: 0.6; margin-top: 5vh; }
-  @keyframes open { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: none; } }
-  #lost { position: absolute; right: 2vh; bottom: 2vh; font-size: 1.8vh; opacity: 0; transition: opacity 1s; }
+  #switcher .item { width: 15vw; margin: 0 1vw; opacity: 0.55; transition: transform 0.3s, opacity 0.3s; }
+  #switcher .item.on { opacity: 1; transform: scale(1.1); }
+  #switcher .thumb { height: 17vh; background: #0b1a2e center / cover no-repeat; border: 1px solid rgba(95, 212, 255, 0.35);
+    display: flex; align-items: center; justify-content: center; font-size: 6vh; font-weight: 300; }
+  #switcher .item.on .thumb { border-color: #5fd4ff; box-shadow: 0 0 4vh rgba(95, 212, 255, 0.4); }
+  #switcher .name { font-size: 2vh; margin-top: 1.4vh; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #switcher .hint { font-size: 1.8vh; color: #8fb3c9; margin-top: 5vh; }
+  #lost { position: absolute; right: 2vh; bottom: 2vh; font-size: 1.6vh; opacity: 0; transition: opacity 1s; }
+
+  @keyframes depth { from { opacity: 0; transform: scale(0.86) translateY(3vh); } to { opacity: 1; transform: none; } }
+  @keyframes pop { from { opacity: 0; transform: translateX(2vw); } to { opacity: 1; transform: none; } }
+  @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes scan { 0% { top: -20%; } 100% { top: 110%; } }
+  @keyframes kb { from { transform: scale(1); } to { transform: scale(1.1); } }
+  @keyframes growx { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+  @keyframes eq { 0%, 100% { transform: scaleY(0.25); } 50% { transform: scaleY(1); } }
+  @keyframes blink { 50% { opacity: 0.3; } }
 </style>
 </head>
 <body>
-<div id="stage"><div id="recent"></div><div id="windows"></div><div id="bar"><div id="status"></div><div id="subtitle"></div></div>
-  <div id="switcher"><div class="label">ÅBNE TING</div><div class="row"></div>
+<div id="stage">
+  <div id="top"><div class="who mono"><b>Jarvis</b><span id="topic"></span></div><div id="clock" class="mono"></div></div>
+  <div id="recent"></div><div id="windows"></div><div id="present"></div>
+  <div id="rail"><div class="head mono">Aktivt</div><div class="list"></div></div>
+  <div id="bar"><div id="status" class="mono"></div><div id="subtitle"></div>
+    <div id="chapters"><div class="line"><div></div></div><div class="names mono"></div></div></div>
+  <div id="switcher"><div class="label mono">Åbne ting</div><div class="row"></div>
     <div class="hint">◀ ▶ vælger · OK åbner · tilbage-knappen lukker</div></div><div id="orb"></div></div>
 <div id="lost">Forbinder igen …</div>
 <script>
@@ -128,9 +238,26 @@
     card.voiceLevel = voiceLevel;
   }
 
+  function esc(text) {
+    const div = document.createElement("div");
+    div.textContent = text == null ? "" : String(text);
+    return div.innerHTML;
+  }
+
+  const CORNERS = `<div class="c tl"></div><div class="c tr"></div><div class="c bl"></div><div class="c br"></div>`;
+
+  function clock() {
+    const now = new Date();
+    const day = now.toLocaleDateString("da-DK", { weekday: "long", day: "numeric", month: "long" });
+    const time = now.toLocaleTimeString("da-DK", { hour: "2-digit", minute: "2-digit" });
+    document.getElementById("clock").textContent = `${day} · ${time}`;
+  }
+  clock();
+  setInterval(clock, 15000);
+
   function cameraWindow(entry) {
     const img = document.createElement("img");
-    entry.box.prepend(img);
+    entry.body.prepend(img);
     img.onerror = () => {
       // The live stream failed: fall back to a fresh still every second.
       if (entry.poll) return;
@@ -140,9 +267,9 @@
     entry.stop = () => { clearInterval(entry.poll); img.src = ""; };
     if (!entry.win.online) {
       const off = document.createElement("div");
-      off.className = "offline";
+      off.className = "offline mono";
       off.textContent = "Kameraet er offline";
-      entry.box.append(off);
+      entry.body.append(off);
     }
   }
 
@@ -152,39 +279,33 @@
     if (points.length < 2) return "";
     const xs = points.map((p) => p[0]);
     const ys = points.map((p) => p[1]);
-    const [x0, x1] = [Math.min(...xs), Math.max(...xs)];
-    let [y0, y1] = [Math.min(...ys), Math.max(...ys)];
+    const x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs);
+    let y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
     if (y1 - y0 < 1e-9) { y0 -= 1; y1 += 1; }
     const at = (p) => `${((p[0] - x0) / (x1 - x0 || 1) * 1000).toFixed(1)},${(100 - (p[1] - y0) / (y1 - y0) * 100).toFixed(1)}`;
     return points.map(at).join(" ");
   }
 
   function valueWindow(entry) {
-    entry.box.insertAdjacentHTML("afterbegin", `<div class="number"></div>
-      <svg viewBox="0 0 1000 100" preserveAspectRatio="none"><polyline fill="none" stroke="rgb(56,189,248)"
+    entry.body.insertAdjacentHTML("afterbegin", `<div class="number"></div>
+      <svg viewBox="0 0 1000 100" preserveAspectRatio="none"><polyline fill="none" stroke="#5fd4ff"
         stroke-width="3" vector-effect="non-scaling-stroke" stroke-linejoin="round"></polyline></svg>
-      <div class="range"></div>`);
+      <div class="range mono"></div>`);
     entry.update = (win) => {
-      const number = entry.box.querySelector(".number");
+      const number = entry.body.querySelector(".number");
       const value = Number(win.value);
       number.textContent = Number.isFinite(value) ? value.toLocaleString("da-DK", { maximumFractionDigits: 1 }) : win.value;
       if (win.unit) number.insertAdjacentHTML("beforeend", `<small></small>`), number.lastChild.textContent = win.unit;
-      entry.box.querySelector("polyline").setAttribute("points", curve(win.points || []));
+      entry.body.querySelector("polyline").setAttribute("points", curve(win.points || []));
       const ys = (win.points || []).map((p) => p[1]);
-      entry.box.querySelector(".range").textContent = ys.length > 1
-        ? `seneste timer · ${fmt(Math.min(...ys))} – ${fmt(Math.max(...ys))}` : "";
+      entry.body.querySelector(".range").textContent = ys.length > 1
+        ? `seneste timer · ${fmt(Math.min.apply(null, ys))} – ${fmt(Math.max.apply(null, ys))}` : "";
     };
   }
 
   function noteWindow(entry) {
-    entry.box.insertAdjacentHTML("afterbegin", `<div class="text"></div>`);
-    entry.update = (win) => { entry.box.querySelector(".text").textContent = win.text || ""; };
-  }
-
-  function esc(text) {
-    const div = document.createElement("div");
-    div.textContent = text == null ? "" : String(text);
-    return div.innerHTML;
+    entry.body.insertAdjacentHTML("afterbegin", `<div class="text"></div>`);
+    entry.update = (win) => { entry.body.querySelector(".text").textContent = win.text || ""; };
   }
 
   function pictureWindow(entry) {
@@ -192,13 +313,13 @@
       const page = win.page || {};
       const points = win.points || [];
       const side = points.length
-        ? points.map((p, i) => `<div class="point${win.focus === i + 1 ? " on" : ""}">${i + 1} · ${esc(p)}</div>`).join("")
+        ? points.map((p, i) => `<div class="point${win.focus === i + 1 ? " on" : ""}">${esc(p)}</div>`).join("")
         : `<div class="lead">${esc(((page.text || "").match(/[^.!?]+[.!?]+/g) || [page.text || ""]).slice(0, 3).join(" "))}</div>`;
       const key = JSON.stringify([page.image, points, win.focus]);
       if (entry.key === key) return;
       entry.key = key;
       entry.body.innerHTML = `<div class="pic"><div class="frame">${page.image ? `<img src="${esc(page.image)}">` : ""}
-        <div class="credit">Wikimedia · ${esc(page.title)}</div></div>
+        <div class="credit mono">Wikimedia · ${esc(page.title)}</div></div>
         <div class="side"><h1>${esc(page.title)}</h1>${side}</div></div>`;
     };
   }
@@ -217,7 +338,7 @@
       const key = JSON.stringify([page.url, win.highlight]);
       if (entry.key === key) return;
       entry.key = key;
-      entry.body.innerHTML = `<div class="art"><div class="url">${esc((page.url || "").replace(/^https?:\/\//, ""))}</div>
+      entry.body.innerHTML = `<div class="art"><div class="url mono">${esc((page.url || "").replace(/^https?:\/\//, ""))}</div>
         <div class="body"><div class="words"><h1>${esc(page.title)}</h1>${marked(page.text || "", win.highlight)}</div>
         ${page.image ? `<div class="img"><img src="${esc(page.image)}"></div>` : ""}</div></div>`;
     };
@@ -230,23 +351,19 @@
       if (entry.key === key) return;
       entry.key = key;
       entry.body.innerHTML = `<div class="gal n${images.length}">${images.map((img, i) => `<div class="cell">
-        <img src="${esc(img.src)}"><div class="credit">${i + 1}${img.caption ? " · " + esc(img.caption) : ""}</div></div>`).join("")}</div>`;
+        <img src="${esc(img.src)}"><div class="credit mono">${i + 1}${img.caption ? " · " + esc(img.caption) : ""}</div></div>`).join("")}</div>`;
     };
   }
 
   function showWindow(win) {
     const box = document.createElement("div");
     box.className = `window ${win.kind}`;
-    const title = document.createElement("div");
-    title.className = "title";
-    title.textContent = win.title;
-    box.append(title);
+    box.innerHTML = `<div class="inner"><div class="scan"></div></div>${CORNERS}<div class="title mono"></div>`;
+    box.querySelector(".title").textContent = win.title;
     const entry = { box, win, poll: null, stop: () => {}, update: () => {} };
-    if (["picture", "article", "gallery"].indexOf(win.kind) >= 0) {
-      entry.body = document.createElement("div");
-      entry.body.style.height = "100%";
-      box.append(entry.body);
-    }
+    entry.body = box.querySelector(".inner");
+    const hasOwnTitle = ["picture", "article", "gallery"].indexOf(win.kind) >= 0;
+    if (hasOwnTitle) box.querySelector(".title").style.display = "none";
     ({ camera: cameraWindow, value: valueWindow, note: noteWindow, picture: pictureWindow,
        article: articleWindow, gallery: galleryWindow, chat: chatWindow }[win.kind] || noteWindow)(entry);
     return entry;
@@ -254,49 +371,256 @@
 
   function layout(windows) {
     const wanted = windows.map((w) => w.id);
-    for (const [id, entry] of open) {
-      if (!wanted.includes(id)) {
+    open.forEach((entry, id) => {
+      if (wanted.indexOf(id) < 0) {
         entry.stop();
         entry.box.remove();
         open.delete(id);
       }
-    }
+    });
     windows.forEach((win, index) => {
       let entry = open.get(win.id);
       if (!entry) {
         entry = showWindow(win);
         open.set(win.id, entry);
+        area.appendChild(entry.box);
       }
       entry.win = win;
       entry.update(win);
-      if (area.children[index] !== entry.box) area.insertBefore(entry.box, area.children[index] || null);
+      // The first window is in focus; the others wait, smaller, at the left.
+      entry.box.className = `window ${win.kind} slot${index}${index ? " back" : ""}`;
     });
-    area.className = windows.length ? `n${windows.length}` : "";
+    area.className = windows.length > 1 ? "many" : "";
     stage.classList.toggle("has-windows", windows.length > 0);
   }
 
-  const STATUS = { listening: "LYTTER", thinking: "TÆNKER", speaking: "TALER", idle: "VENTER" };
+  function drawRail(active) {
+    const rail = document.getElementById("rail");
+    const items = active || [];
+    const key = JSON.stringify(items);
+    if (rail.key === key) return;
+    rail.key = key;
+    rail.className = items.length ? "on" : "";
+    rail.querySelector(".list").innerHTML = items.map((item) => `<div class="mod">
+      <div class="app mono">${esc(item.app || "Afspiller")}<span class="eq"><i></i><i></i><i></i></span></div>
+      <div class="what">${esc(item.detail || item.where)}</div><div class="where">${esc(item.where)}</div></div>`).join("");
+  }
+
+  const STATUS = { listening: "Lytter", thinking: "Tænker", speaking: "Taler", idle: "Venter" };
   function showStatus(conversation) {
     const attributes = conversation.attributes || {};
     const live = attributes.live || conversation.state || "idle";
     const status = document.getElementById("status");
     status.textContent = STATUS[live] || STATUS.idle;
-    status.className = live;
+    status.className = `mono ${live}`;
+    if (pres && live === "speaking") return;  // follow() shows the sentence his voice is at
     const said = live === "listening" || live === "thinking" ? attributes.question : attributes.answer;
     document.getElementById("subtitle").textContent = said ? (live === "listening" ? `“${said}”` : said) : "";
   }
+
+  // --- Presentations: the TV follows Jarvis' voice through the plan he sent ---
+  // Jarvis' words arrive as text before he says them, so the TV counts where his voice is
+  // (about 15 characters a second while he speaks) and acts when the voice reaches a cue.
+  const SPEECH_RATE = 15;
+  const presentArea = document.getElementById("present");
+  let pres = null;
+
+  function norm(text) {
+    return " " + String(text || "").toLowerCase().replace(/[^0-9a-zæøåäöüéèáàíóúñç]+/g, " ").trim() + " ";
+  }
+  function cueOf(text) {
+    return norm(norm(text).trim().split(" ").slice(0, 3).join(" "));
+  }
+
+  function timelineHtml(events) {
+    if (!events.length) return "";
+    let lo = Infinity, hi = -Infinity;
+    events.forEach((e) => { lo = Math.min(lo, e.from); hi = Math.max(hi, e.to || e.from); });
+    if (hi - lo < 4) { lo -= 2; hi += 2; }
+    const x = (year) => ((year - lo) / (hi - lo)) * 92 + 2;
+    const periods = events.filter((e) => e.to);
+    let html = `<div class="axis"></div><div class="yr mono" style="left:2%">${lo}</div><div class="yr mono" style="right:6%">${hi}</div>`;
+    events.forEach((e, i) => {
+      const delay = `${0.8 + i * 0.45}s`;
+      const last = i === events.length - 1 ? " last" : "";
+      if (e.to) {
+        const row = periods.indexOf(e);
+        const bottom = 3.6 + row * 2.6;
+        html += `<div class="bar${last}" style="left:${x(e.from)}%;width:${x(e.to) - x(e.from)}%;bottom:${bottom}vh;animation-delay:${delay}"></div>
+          <div class="lab" style="left:${x(e.from)}%;bottom:${bottom + 1.8}vh;animation-delay:${delay}">${esc(e.label)} · ${e.from}–${e.to}</div>`;
+      } else {
+        html += `<div class="dot${last}" style="left:${x(e.from)}%;bottom:2.3vh;animation-delay:${delay}"></div>
+          <div class="lab" style="left:${x(e.from)}%;bottom:${4.2 + periods.length * 2.6}vh;animation-delay:${delay}">${esc(e.label)} · ${e.from}</div>`;
+      }
+    });
+    return html;
+  }
+
+  function photoHtml(chapter) {
+    if (chapter.image) {
+      return `<img class="${chapter.image.wide === false ? "tall" : ""}" src="${esc(chapter.image.src)}">
+        <div class="credit mono">${esc(chapter.image.credit)}</div>`;
+    }
+    return chapter.loading ? `<div class="wait mono">Henter billede</div>` : "";
+  }
+
+  function sceneFor(chapter, index, total) {
+    const scene = document.createElement("div");
+    const hasPhoto = !!(chapter.image || chapter.loading);
+    const hasBig = !!chapter.big;
+    const hasLine = !!(chapter.timeline && chapter.timeline.length);
+    const solo = !hasPhoto && !hasBig && !hasLine;
+    scene.className = "scene" + (hasPhoto ? " has-photo" : " no-photo") + (hasBig ? "" : " no-big") +
+      (hasLine ? " has-line" : "") + (solo ? " solo" : "");
+    let vis = "";
+    if (hasPhoto) vis += `<div class="photo"><div class="scan"></div>${photoHtml(chapter)}${CORNERS}</div>`;
+    if (hasBig) {
+      vis += `<div class="bigbox"><div class="big">${esc(chapter.big.value)}${chapter.big.unit ? `<small>${esc(chapter.big.unit)}</small>` : ""}</div>
+        ${chapter.big.label ? `<div class="biglabel">${esc(chapter.big.label)}</div>` : ""}</div>`;
+    }
+    if (hasLine) vis += `<div class="timeline">${timelineHtml(chapter.timeline)}</div>`;
+    scene.innerHTML = `<div class="kicker mono">Kapitel ${index + 1} af ${total} · ${esc(chapter.title)}</div>
+      <h1>${esc(chapter.title)}</h1><div class="vis">${vis}</div>
+      <div class="facts">${(chapter.facts || []).map((f) => `<div class="fact"><div class="lead"></div>
+        <div class="v">${esc(f.value)}</div><div class="l">${esc(f.label)}</div></div>`).join("")}</div>`;
+    return scene;
+  }
+
+  function drawChapters() {
+    const names = document.querySelector("#chapters .names");
+    names.innerHTML = pres.plan.chapters.map((c, i) =>
+      `<span class="${i < pres.current ? "done" : i === pres.current ? "now" : ""}">0${i + 1} ${esc(c.title)}</span>`).join("");
+    document.querySelector("#chapters .line div").style.width = `${((pres.current + 1) / pres.plan.chapters.length) * 100}%`;
+  }
+
+  function showChapter(index) {
+    const chapters = pres.plan.chapters;
+    index = Math.max(0, Math.min(chapters.length - 1, index));
+    const old = pres.scene;
+    if (old && pres.current === index) return;
+    if (old) {
+      old.classList.add("gone");
+      setTimeout(() => old.remove(), 1400);
+    }
+    pres.current = index;
+    pres.scene = sceneFor(chapters[index], index, chapters.length);
+    pres.shownAt = Date.now();
+    pres.factsOn = [];
+    pres.chapterFrom = pres.spokenNorm.length;
+    presentArea.appendChild(pres.scene);
+    document.getElementById("topic").textContent = pres.plan.title;
+    drawChapters();
+  }
+
+  function showFact(i) {
+    if (!pres || pres.factsOn.indexOf(i) >= 0) return;
+    pres.factsOn.push(i);
+    const facts = pres.scene.querySelectorAll(".fact");
+    for (let n = 0; n < facts.length; n++) facts[n].classList.remove("now");
+    if (facts[i]) facts[i].classList.add("on", "now");
+  }
+
+  function startPresentation(plan, conversation) {
+    presentArea.innerHTML = "";
+    pres = { plan: plan, current: -1, scene: null, heard: "", lastAnswer: (conversation.attributes || {}).answer || "",
+             spoken: 0, spokenNorm: " ", searchFrom: 0, tick: Date.now(), jumpSeq: plan.jump ? plan.jump.seq : 0 };
+    // Pictures are loaded while chapter one is on.
+    plan.chapters.forEach((c) => { if (c.image) new Image().src = c.image.src; });
+    showChapter(0);
+    stage.classList.add("presenting");
+  }
+
+  function endPresentation() {
+    pres = null;
+    presentArea.innerHTML = "";
+    document.getElementById("topic").textContent = "";
+    stage.classList.remove("presenting");
+  }
+
+  function updatePresentation(plan) {
+    // Pictures found after the plan arrived: show them in the chapter on screen, preload the rest.
+    plan.chapters.forEach((c, i) => {
+      const before = pres.plan.chapters[i];
+      if (c.image && !(before && before.image)) {
+        new Image().src = c.image.src;
+        if (i === pres.current && pres.scene) {
+          const photo = pres.scene.querySelector(".photo");
+          if (photo) photo.innerHTML = `<div class="scan"></div>${photoHtml(c)}${CORNERS}`;
+        }
+      }
+      if (!c.image && !c.loading && i === pres.current && pres.scene && pres.scene.querySelector(".photo .wait")) {
+        pres.scene.querySelector(".photo .wait").textContent = "";
+      }
+    });
+    pres.plan = plan;
+    if (plan.jump && plan.jump.seq !== pres.jumpSeq) {
+      pres.jumpSeq = plan.jump.seq;
+      showChapter(plan.jump.to);
+    }
+  }
+
+  function follow(conversation) {
+    if (!pres) return;
+    const attributes = conversation.attributes || {};
+    const answer = attributes.answer || "";
+    if (answer && answer !== pres.lastAnswer) {
+      if (pres.lastAnswer && answer.indexOf(pres.lastAnswer) === 0) {
+        pres.heard += answer.slice(pres.lastAnswer.length);
+      } else {
+        pres.spoken = Math.max(pres.spoken, pres.heard.length);  // a new answer: the old one is said
+        pres.heard += " " + answer;
+      }
+      pres.lastAnswer = answer;
+    }
+    const now = Date.now();
+    const speaking = (attributes.live || conversation.state) === "speaking";
+    if (speaking) pres.spoken = Math.min(pres.heard.length, pres.spoken + (now - pres.tick) / 1000 * SPEECH_RATE);
+    pres.tick = now;
+    pres.spokenNorm = norm(pres.heard.slice(0, Math.floor(pres.spoken)));
+    if (speaking) {
+      // Under the picture: only the sentence his voice is at now.
+      const at = Math.floor(pres.spoken);
+      const before = pres.heard.slice(0, at);
+      const start = Math.max(before.lastIndexOf(". "), before.lastIndexOf("! "), before.lastIndexOf("? ")) + 1;
+      const rest = pres.heard.slice(at).search(/[.!?](\s|$)/);
+      const sentence = pres.heard.slice(start, rest < 0 ? pres.heard.length : at + rest + 1).trim();
+      const subtitle = document.getElementById("subtitle");
+      if (subtitle.textContent !== sentence) subtitle.textContent = sentence;
+    }
+    // A later chapter's cue said: go there.
+    const chapters = pres.plan.chapters;
+    let next = -1, at = Infinity;
+    for (let i = pres.current + 1; i < chapters.length; i++) {
+      const cue = cueOf(chapters[i].cue);
+      const found = cue.trim() ? pres.spokenNorm.indexOf(cue, pres.searchFrom) : -1;
+      if (found >= 0 && found < at) { next = i; at = found; }
+    }
+    if (next >= 0) {
+      pres.searchFrom = at + 1;
+      showChapter(next);
+      return;
+    }
+    // A fact's cue said, or its time come while Jarvis talks in this chapter: show it.
+    const facts = chapters[pres.current].facts || [];
+    facts.forEach((fact, i) => {
+      const cue = cueOf(fact.cue);
+      if (cue.trim() && pres.spokenNorm.indexOf(cue, pres.chapterFrom) >= 0) showFact(i);
+      else if (speaking && now - pres.shownAt > 5000 + i * 3500) showFact(i);
+    });
+  }
+  setInterval(() => follow(lastConversation), 250);
 
   // The remote: ◀ ▶ shows what was on screen before, OK opens it, Back goes back.
   let history = [];
   let exchanges = [];
 
   function chatWindow(entry) {
-    entry.box.insertAdjacentHTML("beforeend", `<div class="msgs"></div>`);
+    entry.body.insertAdjacentHTML("beforeend", `<div class="msgs"></div>`);
     entry.update = () => {
       const key = JSON.stringify(exchanges);
       if (entry.key === key) return;
       entry.key = key;
-      entry.box.querySelector(".msgs").innerHTML = exchanges.slice(-8).map((ex) =>
+      entry.body.querySelector(".msgs").innerHTML = exchanges.slice(-8).map((ex) =>
         (ex.question ? `<div class="q">${esc(ex.question)}</div>` : "") + `<div class="a">${esc(ex.answer)}</div>`).join("");
     };
   }
@@ -323,13 +647,18 @@
   }
   function closeSwitcher() {
     switcher.classList.remove("open");
-    stage.classList.toggle("has-windows", open.size > 0);
+    busy();
+  }
+  function busy() {
+    stage.classList.toggle("busy", open.size > 0 || !!pres || switcher.classList.contains("open"));
   }
   document.addEventListener("keydown", (event) => {
     const code = event.keyCode;
     const isOpen = switcher.classList.contains("open");
-    if (code === 37 || code === 39) {
-      if (!isOpen) { picked = -1; switcher.classList.add("open"); stage.classList.add("has-windows"); }
+    if (pres && (code === 37 || code === 39)) {
+      showChapter(pres.current + (code === 39 ? 1 : -1));
+    } else if (code === 37 || code === 39) {
+      if (!isOpen) { picked = -1; switcher.classList.add("open"); busy(); }
       else picked += code === 39 ? 1 : -1;
       drawSwitcher();
       picked = Math.min(Math.max(picked, 0), switcher.items.length - 1);
@@ -340,7 +669,7 @@
       if (item) go(item.to);
     } else if (code === 10009 || code === 8 || code === 27) {
       if (isOpen) closeSwitcher();
-      else go(history.length ? "back" : "home");
+      else go(history.length && !pres ? "back" : "home");
     } else {
       return;
     }
@@ -413,22 +742,32 @@
       .catch(() => { pc.close(); if (call && call.pc === pc) call = null; });
   }
 
+  function onSnapshot(data) {
+    lastConversation = data.conversation || { state: "idle", attributes: {} };
+    makeCard(lastConversation);
+    if (card) card.hass = hassFrom(lastConversation);
+    exchanges = data.exchanges || [];
+    drawRecent();
+    layout(data.windows || []);
+    drawRail(data.active);
+    history = data.history || [];
+    const plan = data.presentation;
+    if (!plan && pres) endPresentation();
+    else if (plan && (!pres || pres.plan.id !== plan.id)) startPresentation(plan, lastConversation);
+    else if (plan) updatePresentation(plan);
+    follow(lastConversation);
+    showStatus(lastConversation);
+    if (switcher.classList.contains("open")) drawSwitcher();
+    busy();
+    if (data.call) answerCall(data.call);
+  }
+
   function connect() {
     const events = new EventSource(`/api/ha_agent/tv/events?key=${encodeURIComponent(key)}`);
     events.onmessage = (message) => {
       lastMessage = Date.now();
       lost.style.opacity = 0;
-      const data = JSON.parse(message.data);
-      lastConversation = data.conversation;
-      makeCard(data.conversation);
-      if (card) card.hass = hassFrom(data.conversation);
-      exchanges = data.exchanges || [];
-      drawRecent();
-      layout(data.windows || []);
-      history = data.history || [];
-      showStatus(data.conversation || {});
-      if (switcher.classList.contains("open")) { stage.classList.add("has-windows"); drawSwitcher(); }
-      if (data.call) answerCall(data.call);
+      onSnapshot(JSON.parse(message.data));
     };
     events.onerror = () => { lost.style.opacity = 0.5; };
   }

@@ -26,9 +26,9 @@ LIVE_LOG_SIZE = 600
 LIVE_LOG_WARN = ("error", "stop", "tv_failed")
 
 from .auth import AuthenticationError
-from .const import CONF_LIVE_DEPLOYMENT, CONF_PROJECT, DOMAIN
+from .const import CONF_LIVE_DEPLOYMENT, CONF_PROJECT, CONF_TMDB, DOMAIN
 from .readtools import READ_TOOL_NAMES, READ_TOOLS, run_read_tool
-from .tv import SCREEN_TOOL, run_screen_tool
+from .tv import PRESENT_TOOL, SCREEN_TOOL, run_present_tool, run_screen_tool
 
 LIVE_SCOPE = "https://cognitiveservices.azure.com/.default"
 # The text shown for what you said; Jarvis himself hears the audio. Newer and better with names,
@@ -49,6 +49,9 @@ INSTRUCTIONS = (
     "Viser du et emne som billede eller galleri, så giv altid 'image': en engelsk søgning efter et flot, "
     "illustrativt foto (fx 'sun plasma' for fusion), ikke et diagram. "
     "Beder brugeren om at se samtalen, så åbn et vindue af typen 'chat'. "
+    "Skal du fortælle om, forklare eller præsentere et emne, så brug JarvisPresent: læg hele planen i ét kald "
+    "(kapitler med rigtige billeder, store tal, tidslinjer og fakta), og fortæl så det hele i ét svar, kapitel for "
+    "kapitel, mens tv'et følger med. Billeder af film, serier og skuespillere: source 'tmdb'. "
     "Større ændringer af selve Home Assistant (nye automatiseringer, dashboards, opsætning) laver du "
     "ikke selv: dem giver du videre til Claude ved at tilføje en tydelig, selvstændig opgave til "
     "huskelisten 'Opgaver til Claude' (HassListAddItem), og du siger, at Claude tager den, når "
@@ -188,7 +191,7 @@ async def ws_session(hass, connection, msg):
             return
         base = realtime_base(settings[CONF_PROJECT])
         api = await _api(hass, runtime, connection, msg)
-        tools = [*realtime_tools(api), ALIAS_TOOL, *READ_TOOLS, SCREEN_TOOL] if api else []
+        tools = [*realtime_tools(api), ALIAS_TOOL, *READ_TOOLS, SCREEN_TOOL, PRESENT_TOOL] if api else []
         instructions = INSTRUCTIONS.format(now=dt_util.now().strftime("%A %d. %B %Y kl. %H:%M"))
         own = _own_instructions(runtime)
         if own:
@@ -247,6 +250,10 @@ async def ws_tool(hass, connection, msg):
         return
     if msg["name"] == SCREEN_TOOL["name"] and api is not None:
         connection.send_result(msg["id"], await run_screen_tool(hass, msg["arguments"]))
+        return
+    if msg["name"] == PRESENT_TOOL["name"] and api is not None:
+        tmdb_key = _settings(_runtime(hass)).get(CONF_TMDB) or None
+        connection.send_result(msg["id"], await run_present_tool(hass, msg["arguments"], tmdb_key))
         return
     if msg["name"] in READ_TOOL_NAMES and api is not None:
         result = await run_read_tool(

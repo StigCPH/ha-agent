@@ -262,3 +262,85 @@ async def test_picture_uses_the_asked_photo_and_chat_window_shows_exchanges(monk
     runtime = SimpleNamespace(activity={"state": "idle"}, exchanges=[{"question": "Hej", "answer": "Hej!", "at": "t"}])
     snap = item.snapshot(runtime)
     assert snap["windows"][0]["kind"] == "chat" and snap["exchanges"][0]["answer"] == "Hej!"
+
+
+# --- Presentations ---
+
+STARGATE = {"title": "Stargate", "chapters": [
+    {"title": "Porten", "cue": "Stargate handler om", "image": {"search": "Stargate", "source": "tmdb"},
+     "facts": [{"value": "39", "label": "symboler rundt om ringen", "cue": "symboler"}]},
+    {"title": "SG-1", "cue": "Tre år senere", "big": {"value": "214", "unit": "afsnit", "label": "10 sæsoner"},
+     "timeline": [{"from": 1997, "to": 2007, "label": "SG-1"}, {"from": 1994, "label": "Filmen"}]},
+]}
+
+
+def test_clean_presentation_trims_and_keeps_what_the_tv_shows():
+    plan, problem = tv.clean_presentation(STARGATE)
+    assert problem is None and plan["title"] == "Stargate"
+    first, second = plan["chapters"]
+    assert first["search"] == {"search": "Stargate", "source": "tmdb"} and first["facts"][0]["cue"] == "symboler"
+    assert second["big"] == {"value": "214", "unit": "afsnit", "label": "10 sæsoner"}
+    assert second["timeline"][1] == {"from": 1994, "to": None, "label": "Filmen"}
+
+
+def test_clean_presentation_refuses_an_empty_plan_and_bad_sources():
+    assert tv.clean_presentation({"chapters": []})[1]["error"]
+    plan, _ = tv.clean_presentation({"chapters": [{"title": "Sol", "cue": "Solen er",
+                                                   "image": {"search": "sun plasma", "source": "google"}}]})
+    assert plan["chapters"][0]["search"]["source"] == "wikipedia" and plan["title"] == "Sol"
+
+
+def presenting(monkeypatch):
+    item = make(monkeypatch)
+    item.presentation, item.is_exposed = None, None
+    tasks = []
+    item.hass.async_create_task = lambda coro: tasks.append(coro)
+    return item, tasks
+
+
+@pytest.mark.asyncio
+async def test_present_shows_at_once_and_fills_pictures_after(monkeypatch):
+    item, tasks = presenting(monkeypatch)
+    asked = []
+
+    async def find(hass, search, source, key):
+        asked.append((search, source, key))
+        return {"src": "https://image.tmdb.org/x.jpg", "credit": "TMDB · Stargate", "wide": True}
+
+    monkeypatch.setattr(tv.pictures, "find", find)
+    plan, _ = tv.clean_presentation(STARGATE)
+    result = item.present(plan, "key")
+    assert result["chapters"] == ["Porten", "SG-1"] and "cue" in result["how"]
+    shown = item.snapshot(None)["presentation"]
+    assert shown["chapters"][0]["loading"] is True and "search" not in shown["chapters"][0]
+    await tasks[0]
+    assert asked == [("Stargate", "tmdb", "key")]
+    shown = item.snapshot(None)["presentation"]["chapters"]
+    assert shown[0]["image"]["src"].endswith("x.jpg") and shown[0]["loading"] is False and shown[1]["image"] is None
+
+
+@pytest.mark.asyncio
+async def test_jump_stop_and_windows_end_or_move_a_presentation(monkeypatch):
+    item, tasks = presenting(monkeypatch)
+    plan, _ = tv.clean_presentation(STARGATE)
+    item.present(plan)
+    assert item.jump(3)["error"] and item.jump(2)["showing_chapter"] == 2
+    assert item.presentation["jump"] == {"to": 1, "seq": 1}
+    item.go("back")
+    assert item.presentation is None
+    item.present(plan)
+    await item.set_windows([{"kind": "note", "name": "Huskeliste", "text": "mælk"}])
+    assert item.presentation is None
+    for task in tasks:
+        task.close()
+
+
+def test_active_lists_exposed_media_that_plays(monkeypatch):
+    item = make(monkeypatch)
+    spotify = SimpleNamespace(entity_id="media_player.stue", name="Stue", state="playing",
+                              attributes={"app_name": "Spotify", "media_playlist": "Afslappet"})
+    hidden = SimpleNamespace(entity_id="media_player.bad", name="Bad", state="playing", attributes={})
+    idle = SimpleNamespace(entity_id="media_player.kontor", name="Kontor", state="idle", attributes={})
+    item.hass.states = FakeStates([spotify, hidden, idle])
+    item.is_exposed = lambda entity_id: entity_id != "media_player.bad"
+    assert item.active() == [{"kind": "media", "app": "Spotify", "where": "Stue", "detail": "Afslappet"}]

@@ -6,7 +6,9 @@ import voluptuous as vol
 
 from pathlib import Path
 
+from homeassistant.components import conversation
 from homeassistant.components.frontend import add_extra_js_url
+from homeassistant.components.homeassistant.exposed_entities import async_should_expose
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
@@ -33,7 +35,8 @@ async def _register_card(hass):
         return
     hass.data[DOMAIN + "_card"] = True
     register_live(hass)
-    await register_tv(hass, find_exposed)
+    await register_tv(hass, find_exposed,
+                      lambda entity_id: async_should_expose(hass, conversation.DOMAIN, entity_id))
     path = Path(__file__).parent / "www" / "jarvis-card.js"
     await hass.http.async_register_static_paths([StaticPathConfig(CARD_URL, str(path), False)])
     stamp = (await hass.async_add_executor_job(path.stat)).st_mtime_ns

@@ -1,3 +1,18 @@
+# v0.15.0
+
+- A new look on the TV: dark glass, thin cyan lines and corner brackets, a time line at the top
+  and Jarvis small at the bottom left with what he says. No more grid: the first window is in
+  focus, the others wait smaller at the left.
+- "Aktivt" at the top right shows what plays in the house (exposed media players), e.g. Spotify
+  and the playlist.
+- Presentations (JarvisPresent): asked to tell about something, Jarvis plans the chapters in one
+  call, each with a real picture, a big number, a time line and up to three facts. The TV follows
+  his voice: a chapter starts when he says its first words, a fact pops out when he says its cue,
+  and the chapter before slides back into the dark. Under it, only the sentence he is at. The
+  remote's ◀ ▶ moves between chapters, Back ends the presentation.
+- Pictures for presentations are looked up while he starts talking: films, series and actors
+  from TMDB (new option: TMDB API key or read access token), everything else from Wikimedia.
+
 # v0.14.1
 
 - Connection log for Jarvis live: the phone records presses and releases (with how long you held),

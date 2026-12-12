@@ -33,7 +33,7 @@ from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import wiki
+from . import pictures, wiki
 from .const import ACTIVITY_SIGNAL, DOMAIN
 
 TV_SIGNAL = "ha_agent_tv_updated"
@@ -93,6 +93,93 @@ SCREEN_TOOL = {
 }
 
 
+MAX_CHAPTERS = 10
+MAX_FACTS = 3
+MAX_EVENTS = 6
+ACTIVE_MAX = 3
+PRESENT_TOOL = {
+    "type": "function", "name": "JarvisPresent",
+    "description": "Tell about a topic on the TV like a short documentary: you plan the whole presentation in ONE "
+                   "call, then you talk. Each chapter gets a real picture (searched for you), and/or a big number "
+                   "or a timeline, plus up to 3 facts that pop out while you talk. The TV follows your voice: a "
+                   "chapter starts when you say its cue, a fact pops out when you say its cue. Use it when asked "
+                   "to tell, explain or present something (about 15 seconds of talk per chapter). "
+                   "{\"chapter\": n} jumps to chapter n; {\"stop\": true} ends the presentation.",
+    "parameters": {"type": "object", "properties": {
+        "title": {"type": "string", "description": "The topic, short (e.g. 'Stargate')"},
+        "chapters": {"type": "array", "description": "In the order you will tell them; 3-8 for a minute or two",
+                     "items": {"type": "object", "properties": {
+            "title": {"type": "string", "description": "1-3 words"},
+            "cue": {"type": "string", "description": "The first 2-4 words you will say in this chapter, exactly"},
+            "image": {"type": "object", "description": "A real photo for the chapter. Prefer one in most chapters",
+                      "properties": {
+                "search": {"type": "string", "description": "What to search for. For tmdb: the film, series or "
+                           "person's title or name. For wikipedia: an ENGLISH search for a striking photo"},
+                "source": {"type": "string", "enum": ["tmdb", "wikipedia"],
+                           "description": "tmdb for films, series and actors; wikipedia for everything else"},
+            }, "required": ["search"]},
+            "big": {"type": "object", "description": "One number to show big, e.g. 214 afsnit", "properties": {
+                "value": {"type": "string"}, "unit": {"type": "string"}, "label": {"type": "string"}},
+                "required": ["value"]},
+            "timeline": {"type": "array", "description": "Up to 6 periods or moments, oldest first",
+                         "items": {"type": "object", "properties": {
+                "from": {"type": "integer", "description": "Year"},
+                "to": {"type": "integer", "description": "End year for a period; leave out for a moment"},
+                "label": {"type": "string", "description": "1-3 words"}}, "required": ["from", "label"]}},
+            "facts": {"type": "array", "description": "Up to 3 short facts", "items": {"type": "object", "properties": {
+                "value": {"type": "string", "description": "Short, e.g. '6,5 m' or '1994'"},
+                "label": {"type": "string", "description": "Max 10 words"},
+                "cue": {"type": "string", "description": "A WORD (not a number) you say exactly when you mention "
+                                                         "this fact"}}, "required": ["value", "label", "cue"]}},
+        }, "required": ["title", "cue"]}},
+        "chapter": {"type": "integer", "description": "Instead of a new plan: jump to this chapter (1 = first)"},
+        "stop": {"type": "boolean", "description": "End the presentation"},
+    }},
+}
+HOW_TO_PRESENT = ("The plan is on the TV. Now tell it in one go, chapter by chapter in this order. Start each "
+                  "chapter with exactly its cue words, and say each fact's cue word when you mention it. "
+                  "About 15 seconds per chapter. Do not read the facts as a list; weave them into what you say.")
+
+
+def _text(value, length):
+    return " ".join(str(value or "").split())[:length]
+
+
+def _year(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) and -5000 <= value <= 2200 else None
+
+
+def clean_presentation(arguments):
+    """The plan Jarvis sent, trimmed to what the TV can show, or an error."""
+    chapters = []
+    for asked in (arguments.get("chapters") or [])[:MAX_CHAPTERS]:
+        if not isinstance(asked, dict) or not _text(asked.get("title"), 40):
+            continue
+        chapter = {"title": _text(asked["title"], 40), "cue": _text(asked.get("cue"), 60),
+                   "image": None, "search": None, "big": None, "timeline": [], "facts": []}
+        image = asked.get("image")
+        if isinstance(image, dict) and _text(image.get("search"), 100):
+            source = image.get("source") if image.get("source") in ("tmdb", "wikipedia") else "wikipedia"
+            chapter["search"] = {"search": _text(image["search"], 100), "source": source}
+        big = asked.get("big")
+        if isinstance(big, dict) and _text(big.get("value"), 14):
+            chapter["big"] = {"value": _text(big["value"], 14), "unit": _text(big.get("unit"), 16),
+                              "label": _text(big.get("label"), 60)}
+        for event in (asked.get("timeline") or [])[:MAX_EVENTS]:
+            if isinstance(event, dict) and _year(event.get("from")) is not None and _text(event.get("label"), 30):
+                end = _year(event.get("to"))
+                chapter["timeline"].append({"from": event["from"], "to": end if end and end > event["from"] else None,
+                                            "label": _text(event["label"], 30)})
+        for fact in (asked.get("facts") or [])[:MAX_FACTS]:
+            if isinstance(fact, dict) and _text(fact.get("value"), 16) and _text(fact.get("label"), 90):
+                chapter["facts"].append({"value": _text(fact["value"], 16), "label": _text(fact["label"], 90),
+                                         "cue": _text(fact.get("cue"), 40)})
+        chapters.append(chapter)
+    if not chapters:
+        return None, {"error": "Give at least one chapter with a title and a cue"}
+    return {"title": _text(arguments.get("title"), 60) or chapters[0]["title"], "chapters": chapters}, None
+
+
 def camera_groups(hass):
     """Cameras by their plain name: 'Stald HD Stream' and 'Stald SD Stream' become 'Stald'."""
     groups = {}
@@ -146,6 +233,8 @@ class TvCanvas:
         self.listening = asyncio.Event()
         self.pending_call = None
         self.history = []  # earlier screens, oldest first
+        self.presentation = None
+        self.is_exposed = None
 
     async def load(self):
         saved = await self._store.async_load() or {}
@@ -221,6 +310,7 @@ class TvCanvas:
                 window["points"] = old["points"] if old else await self._curve(window["entity_id"])
         self._remember()
         self.windows = chosen
+        self.presentation = None
         self._watch()
         async_dispatcher_send(self.hass, TV_SIGNAL)
         return self.describe()
@@ -235,6 +325,11 @@ class TvCanvas:
 
     def go(self, where):
         """Back to the screen before, home (only the orb), or to one remembered screen by number."""
+        if getattr(self, "presentation", None):
+            self.presentation = None
+            if where in ("back", "home"):
+                async_dispatcher_send(self.hass, TV_SIGNAL)
+                return self.describe()
         if where == "home":
             self._remember()
             self.windows = []
@@ -248,6 +343,64 @@ class TvCanvas:
         self._watch()
         async_dispatcher_send(self.hass, TV_SIGNAL)
         return self.describe()
+
+    # --- Presentations: Jarvis tells about a topic, chapter by chapter, and the TV follows his voice ---
+
+    def present(self, plan, tmdb_key=None):
+        """Show a new presentation at once; its pictures are looked up in the background."""
+        self.presentation = dict(plan, id=uuid.uuid4().hex[:12], jump=None)
+        for chapter in self.presentation["chapters"]:
+            chapter["loading"] = bool(chapter["search"])
+        async_dispatcher_send(self.hass, TV_SIGNAL)
+        self.hass.async_create_task(self._find_pictures(self.presentation, tmdb_key))
+        return {"presenting": self.presentation["title"],
+                "chapters": [c["title"] for c in self.presentation["chapters"]], "how": HOW_TO_PRESENT}
+
+    async def _find_pictures(self, presentation, tmdb_key):
+        async def one(chapter):
+            asked = chapter["search"]
+            if not asked:
+                return
+            chapter["image"] = await pictures.find(self.hass, asked["search"], asked["source"], tmdb_key)
+            chapter["loading"] = False
+            if self.presentation is presentation:
+                async_dispatcher_send(self.hass, TV_SIGNAL)
+        await asyncio.gather(*(one(c) for c in presentation["chapters"]), return_exceptions=True)
+        for chapter in presentation["chapters"]:
+            chapter["loading"] = False
+
+    def jump(self, chapter):
+        if not self.presentation:
+            return {"error": "Nothing is being presented"}
+        count = len(self.presentation["chapters"])
+        if not isinstance(chapter, int) or isinstance(chapter, bool) or not 1 <= chapter <= count:
+            return {"error": f"Chapters are 1-{count}"}
+        seq = (self.presentation.get("jump") or {}).get("seq", 0) + 1
+        self.presentation["jump"] = {"to": chapter - 1, "seq": seq}
+        async_dispatcher_send(self.hass, TV_SIGNAL)
+        return {"showing_chapter": chapter, "title": self.presentation["chapters"][chapter - 1]["title"]}
+
+    def stop_presenting(self):
+        self.presentation = None
+        async_dispatcher_send(self.hass, TV_SIGNAL)
+        return self.describe()
+
+    def active(self):
+        """What plays in the house right now (music, TV sound), for the small list on the TV."""
+        if not self.is_exposed:
+            return []
+        found = []
+        for state in self.hass.states.async_all("media_player"):
+            if state.state != "playing" or not self.is_exposed(state.entity_id):
+                continue
+            attributes = state.attributes
+            app = attributes.get("app_name") or attributes.get("source") or ""
+            detail = attributes.get("media_playlist") or attributes.get("media_title") or ""
+            artist = attributes.get("media_artist")
+            if artist and attributes.get("media_title") and not attributes.get("media_playlist"):
+                detail = f"{attributes['media_title']} · {artist}"
+            found.append({"kind": "media", "app": str(app)[:30], "where": state.name[:30], "detail": str(detail)[:60]})
+        return found[:ACTIVE_MAX]
 
     async def _curve(self, entity_id):
         try:
@@ -323,7 +476,10 @@ class TvCanvas:
 
     def describe(self):
         groups = camera_groups(self.hass)
+        presentation = getattr(self, "presentation", None)
         return {"on_screen": [{k: w[k] for k in ("kind", "name") } for w in self.windows],
+                "presenting": presentation and {"title": presentation["title"],
+                                                "chapters": [c["title"] for c in presentation["chapters"]]},
                 "shown_before": [", ".join(w["name"] for w in h) for h in self.history],
                 "cameras": sorted(groups),
                 "offline_cameras": sorted(n for n, q in groups.items()
@@ -362,6 +518,12 @@ class TvCanvas:
                   "exchanges": list(getattr(runtime, "exchanges", []) if runtime else []),
                   "history": [{"kind": h[0]["kind"], "title": ", ".join(w["name"] for w in h),
                                "image": (h[0].get("page") or {}).get("image")} for h in self.history]}
+        presentation = getattr(self, "presentation", None)
+        if presentation:
+            result["presentation"] = {k: presentation[k] for k in ("id", "title", "jump")}
+            result["presentation"]["chapters"] = [{k: v for k, v in c.items() if k != "search"}
+                                                  for c in presentation["chapters"]]
+        result["active"] = self.active() if getattr(self, "is_exposed", None) else []
         call = self.pending_call
         if call:
             result["call"] = {"id": call["id"], "sdp": call["sdp"]}
@@ -515,11 +677,12 @@ async def ws_call(hass, connection, msg):
     connection.send_result(msg["id"], {"sdp": sdp})
 
 
-async def async_register(hass, find_exposed):
+async def async_register(hass, find_exposed, is_exposed=None):
     if _canvas(hass):
         return
     canvas = TvCanvas(hass)
     canvas.find_exposed = find_exposed
+    canvas.is_exposed = is_exposed
     await canvas.load()
     hass.data[DOMAIN + "_tv"] = canvas
     hass.http.register_view(TvPageView())
@@ -542,3 +705,23 @@ async def run_screen_tool(hass, arguments):
     if not isinstance(arguments, dict) or "windows" not in arguments:
         return canvas.describe()
     return await canvas.set_windows(arguments["windows"])
+
+
+async def run_present_tool(hass, arguments, tmdb_key=None):
+    canvas = _canvas(hass)
+    if not canvas:
+        return {"error": "The TV canvas is not running"}
+    try:
+        arguments = json.loads(arguments or "{}")
+    except ValueError:
+        return {"error": "Arguments must be JSON"}
+    if not isinstance(arguments, dict):
+        return {"error": "Arguments must be an object"}
+    if arguments.get("stop"):
+        return canvas.stop_presenting()
+    if "chapter" in arguments and not arguments.get("chapters"):
+        return canvas.jump(arguments["chapter"])
+    plan, problem = clean_presentation(arguments)
+    if problem:
+        return problem
+    return canvas.present(plan, tmdb_key)
