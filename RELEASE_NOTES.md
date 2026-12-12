@@ -1,3 +1,12 @@
+# v0.19.0
+
+- Talking to Jarvis on the TV is a conversation now: tap the orb once and just talk, no holding. Azure
+  hears when you have finished. While Jarvis speaks from the TV the phone's microphone is off (the phone
+  cannot cancel the echo of another speaker), and it opens again shortly after he stops: 0.8 s direct,
+  1.6 s via Home Assistant. Touch the orb to interrupt him and talk at once. When he answers on the phone
+  itself, the microphone stays open all the time.
+- The old way is still there: `tv_talk: hold` on the card.
+
 # v0.18.5
 
 - "Start en ny samtale" is an instruction, not part of the new conversation: that exchange is left out,

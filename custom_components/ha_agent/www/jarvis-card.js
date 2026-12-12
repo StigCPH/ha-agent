@@ -271,6 +271,18 @@ class JarvisCard extends HTMLElement {
       live.mic.getAudioTracks().forEach((track) => { track.enabled = down; });
       return;
     }
+    if (this._handsFree) {
+      // Touching the orb interrupts Jarvis and listens at once; Azure hears when you are done.
+      if (!down) return;
+      this._silence(live);
+      clearTimeout(live.reopen);
+      live.jarvisTalking = false;
+      live.mic.getAudioTracks().forEach((track) => { track.enabled = true; });
+      this._ripples.push({ born: performance.now() });
+      Object.assign(live, { mood: "listening", status: "Lytter" });
+      this._render();
+      return;
+    }
     // TV mode is push to talk: holding the orb always means "I am talking now".
     clearTimeout(live.release);
     if (down) {
@@ -301,6 +313,24 @@ class JarvisCard extends HTMLElement {
     this._render();
   }
 
+  // TV conversation mode: talk freely, no holding. The phone's echo cancelling only knows sound the phone
+  // plays itself, so while Jarvis speaks from the TV the microphone is off, and it opens again shortly after.
+  get _handsFree() { return !!this.config.tv && this.config.tv_talk !== "hold"; }
+  _waitText() { return this._handsFree ? "Tal bare" : "Hold inde for at tale"; }
+  _jarvisTalks(live, talking) {
+    clearTimeout(live.reopen);
+    const apply = () => {
+      live.jarvisTalking = talking;
+      const open = !talking || !live.onTv || live.via === "phone";
+      live.mic.getAudioTracks().forEach((track) => { track.enabled = open; });
+      if (!talking && this._live === live) Object.assign(live, { mood: "listening", status: "Lytter" });
+      this._render();
+    };
+    if (!this._handsFree || !live.mic) return;
+    // The TV plays the voice a little later than the phone gets it (more via Home Assistant): wait for the room.
+    if (talking) apply(); else live.reopen = setTimeout(() => { if (this._live === live) apply(); }, live.via === "relay" ? 1600 : 800);
+  }
+
   // Stop what Jarvis is saying or about to say.
   _silence(live) {
     if (!live) return;
@@ -308,7 +338,7 @@ class JarvisCard extends HTMLElement {
       this._send(live, { type: "response.cancel" });
       this._send(live, { type: "output_audio_buffer.clear" });
     }
-    Object.assign(live, { mood: "idle", status: "Hold inde for at tale" });
+    Object.assign(live, { mood: "idle", status: this._waitText() });
     this._render();
   }
 
@@ -366,7 +396,8 @@ class JarvisCard extends HTMLElement {
     } finally {
       if (live.tvDone) live.tvDone();
     }
-    if (this._live === live) Object.assign(live, { mood: "idle", status: "Hold inde for at tale" });
+    if (this._live === live) Object.assign(live, this._handsFree ? { mood: "listening", status: "Lytter" }
+      : { mood: "idle", status: "Hold inde for at tale" });
     this._render();
   }
 
@@ -501,7 +532,7 @@ class JarvisCard extends HTMLElement {
     this._log("start", this.config.tv ? "tv" : "phone");
     if (this.config.tv) live.tvReady = new Promise((resolve) => { live.tvDone = resolve; });
     this._render();
-    const session = await this._hass.callWS({ type: "ha_agent/live/session", push_to_talk: !!this.config.tv });
+    const session = await this._hass.callWS({ type: "ha_agent/live/session", push_to_talk: !!this.config.tv && !this._handsFree });
     this._log("session", since());
     const pc = (live.pc = new RTCPeerConnection());
     live.audio = this._speaker;
@@ -542,7 +573,7 @@ class JarvisCard extends HTMLElement {
     });
     if (this._live !== live) throw new Error("stoppet");
     this._log("mic", since());
-    if (this.config.tv) live.mic.getAudioTracks().forEach((track) => { track.enabled = false; });
+    if (this.config.tv && !this._handsFree) live.mic.getAudioTracks().forEach((track) => { track.enabled = false; });
     live.mic.getTracks().forEach((track) => pc.addTrack(track, live.mic));
     live.inLevel = this._meter(live.mic);
     live.channel = pc.createDataChannel("oai-events");
@@ -692,9 +723,15 @@ class JarvisCard extends HTMLElement {
           live.committedAt = 0;
         }
         Object.assign(live, { mood: "speaking", status: "Taler" });
+        this._jarvisTalks(live, true);
         break;
       case "output_audio_buffer.stopped":
       case "output_audio_buffer.cleared":
+        if (this._handsFree) {
+          Object.assign(live, { mood: "speaking", status: "Taler" });
+          this._jarvisTalks(live, false);
+          break;
+        }
         Object.assign(live, this.config.tv && !live.held
           ? { mood: "idle", status: "Hold inde for at tale" } : { mood: "listening", status: "Lytter" });
         break;
@@ -768,7 +805,8 @@ class JarvisCard extends HTMLElement {
     const sound = live && live.gain ? (live.boosted ? ` · lyd ×${live.gain.gain.value.toFixed(1)}` : " · lyd ikke forstærket") : "";
     const liveHint = this.config.tv
       ? (live && live.via === "phone" ? `📱 Jarvis svarer på telefonen${live.net ? " · " + live.net : ""}`
-        : live && live.onTv ? `📺 Tv · ${live.via === "relay" ? "via Home Assistant" : "direkte"}${live.net ? " · " + live.net : ""} · hold kuglen inde for at tale`
+        : live && live.onTv ? `📺 Tv · ${live.via === "relay" ? "via Home Assistant" : "direkte"}${live.net ? " · " + live.net : ""} · `
+          + (this._handsFree ? "tal bare; tryk på kuglen for at afbryde" : "hold kuglen inde for at tale")
         : "Forbinder til tv'et …")
       : `Tryk på kuglen for at stoppe${sound}`;
     this._el(".end").style.display = live && this.config.tv ? "block" : "none";
