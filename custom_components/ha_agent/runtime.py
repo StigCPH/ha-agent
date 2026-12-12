@@ -109,6 +109,9 @@ class Runtime:
             if chats is not self.chats:
                 self.chats = chats
                 self.chat_store.async_delay_save(lambda: {"chats": self.chats}, 10)
+        canvas = self.hass.data.get(f"{DOMAIN}_tv")
+        if canvas is not None:
+            canvas.follow_activity(values)
         async_dispatcher_send(self.hass, ACTIVITY_SIGNAL + self.entry.entry_id)
 
     async def load(self):

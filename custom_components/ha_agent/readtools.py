@@ -11,11 +11,16 @@ from homeassistant.util import dt as dt_util
 
 HISTORY_TOOL = {
     "type": "function", "name": "JarvisHistory",
-    "description": "How one device's state has changed over the last hours or days. Use for questions like "
-                   "'when was the door last opened' or 'how warm was it in the night'.",
+    "description": "How one device's state has changed over the last hours or days (up to 30 days). Use for "
+                   "questions like 'when was the door last opened', 'how warm was it in the night' or 'when was "
+                   "she last in Denmark' (a phone's geocoded location sensor holds the address with town and "
+                   "country; use contains to find the last time it matched). Only the newest changes are listed, "
+                   "so for 'when last ...' over a long time use contains.",
     "parameters": {"type": "object", "properties": {
         "name": {"type": "string", "description": "The device's name or alias"},
-        "hours": {"type": "number", "description": "How far back, 1-168 hours (default 24)"},
+        "hours": {"type": "number", "description": "How far back, 1-720 hours (default 24)"},
+        "contains": {"type": "string", "description": "Optional text: only changes whose state contains it, "
+                                                     "e.g. 'Danmark', 'Roskilde', 'on'"},
     }, "required": ["name"]},
 }
 LOGBOOK_TOOL = {
@@ -55,12 +60,12 @@ def _when(value):
 
 
 def _one(hass, find_exposed, name):
-    matches = find_exposed(hass, name)
+    matches = [m if isinstance(m, str) else m[0].entity_id for m in find_exposed(hass, name)]
     if not matches:
         return None, {"error": f"No device Jarvis can see is called '{name}'"}
     if len(matches) > 1:
-        return None, {"error": "Several devices match; ask which one",
-                      "candidates": [hass.states.get(e).name for e in matches[:8] if hass.states.get(e)]}
+        return None, {"error": "Several devices match; ask which one, or use one of these names",
+                      "candidates": [hass.states.get(e).name for e in matches[:12] if hass.states.get(e)]}
     return matches[0], None
 
 
@@ -70,13 +75,30 @@ async def history(hass, find_exposed, arguments):
     entity_id, error = _one(hass, find_exposed, str(arguments.get("name") or ""))
     if error:
         return error
-    start = dt_util.utcnow() - timedelta(hours=_hours(arguments, 24, 168))
+    start = dt_util.utcnow() - timedelta(hours=_hours(arguments, 24, 720))
     found = await get_instance(hass).async_add_executor_job(
         rec_history.get_significant_states, hass, start, None, [entity_id], None, True, True, False, True)
-    states = found.get(entity_id, [])[-MAX_ROWS:]
-    unit = hass.states.get(entity_id).attributes.get("unit_of_measurement")
-    return {"device": hass.states.get(entity_id).name, "unit": unit,
-            "changes": [{"at": _when(s.last_changed), "state": s.state} for s in states]}
+    states = [s for s in found.get(entity_id, []) if s.state not in ("unknown", "unavailable")]
+    state = hass.states.get(entity_id)
+    result = {"device": state.name, "unit": state.attributes.get("unit_of_measurement"), "now": state.state,
+              "recorded_from": _when(states[0].last_changed) if states else None}
+    wanted = str(arguments.get("contains") or "").strip().casefold()
+    if wanted:
+        matching = [s for s in states if wanted in str(s.state).casefold()]
+        result["contains"] = arguments["contains"]
+        result["matches"] = len(matching)
+        if matching:
+            last = matching[-1]
+            later = next((s for s in states if s.last_changed > last.last_changed), None)
+            result["last_match"] = {"at": _when(last.last_changed), "state": last.state,
+                                    "until": _when(later.last_changed) if later else "still now"}
+        else:
+            result["note"] = "No change matched in the recorded history"
+        states = matching
+    result["changes"] = [{"at": _when(s.last_changed), "state": s.state} for s in states[-MAX_ROWS:]]
+    if len(states) > MAX_ROWS:
+        result["shown"] = f"the newest {MAX_ROWS} of {len(states)} changes"
+    return result
 
 
 async def logbook(hass, find_exposed, should_expose, arguments):

@@ -94,6 +94,25 @@ def find_exposed(hass, name):
             matches.append((state, entry))
     return matches
 
+def find_for_reading(hass, name):
+    """Entity ids for the read tools: an exact name or alias, else every word of name in a device's names."""
+    exact = [state.entity_id for state, _ in find_exposed(hass, name)]
+    if exact:
+        return exact
+    words = [w for w in name.casefold().replace("'", " ").split() if len(w) >= 3]
+    if not words:
+        return []
+    registry = er.async_get(hass)
+    found = []
+    for state in hass.states.async_all():
+        if not async_should_expose(hass, conversation.DOMAIN, state.entity_id):
+            continue
+        entry = registry.async_get(state.entity_id)
+        text = " ".join([state.name or "", state.entity_id, *(a for a in (entry.aliases if entry else ()) if isinstance(a, str))]).casefold()
+        if all(w in text or (len(w) > 4 and w.endswith("s") and w[:-1] in text) for w in words):
+            found.append(state.entity_id)
+    return found
+
 def add_alias(hass, name, alias):
     alias = alias.strip()
     if not alias or len(alias) > 60:
@@ -296,7 +315,7 @@ async def _run_live_tool(hass, connection, msg):
         return await run_present_tool(hass, msg["arguments"], tmdb_key)
     if msg["name"] in READ_TOOL_NAMES and api is not None:
         return await run_read_tool(
-            hass, msg["name"], msg["arguments"], find_exposed,
+            hass, msg["name"], msg["arguments"], find_for_reading,
             lambda entity_id: async_should_expose(hass, conversation.DOMAIN, entity_id))
     return await run_tool(api, msg["name"], msg["arguments"])
 

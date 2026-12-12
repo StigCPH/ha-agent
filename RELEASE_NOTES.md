@@ -1,3 +1,15 @@
+# v0.18.2
+
+- Map zoom: ▲ ▼ on the remote zoom the map in and out while it is open; a new map starts where everyone fits.
+- Windows close when the talk moves on: if you ask about something else and Jarvis does not use the screen,
+  the map, camera or other windows close by themselves (they stay when the question or answer is about them).
+  They are kept under "back".
+- History works again for named devices: JarvisHistory and JarvisLogbook failed for every device by name.
+  History now reaches 30 days and can search ("contains"), so "when was Louise last in Denmark?" finds the
+  last address in Denmark. Names are matched more loosely and ambiguous ones come back as choices.
+- The TV chat view shows only Jarvis' orb beside the conversation; on the TV the clock and status used to
+  land on top of his name.
+
 # v0.18.1
 
 - Instructions on the dashboard again, now with several lines: the new card `custom:jarvis-instructions-card`

@@ -36,6 +36,13 @@ function iceGathered(pc) {
 }
 
 class JarvisCard extends HTMLElement {
+  static get observedAttributes() { return ["compact"]; }
+
+  attributeChangedCallback() {
+    // The TV turns compact on and off without resizing the card (and its browser may not report resizes).
+    if (this._canvas) this._fit();
+  }
+
   setConfig(config) {
     this.config = Object.assign({
       entity: "sensor.ha_conversation",

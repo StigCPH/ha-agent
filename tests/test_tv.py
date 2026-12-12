@@ -455,3 +455,24 @@ def test_earlier_conversation_opens_and_closes_when_something_new_is_said(monkey
     current["exchanges"].append({"question": "Og nu?", "answer": "Nu.", "at": later})
     assert item.snapshot(runtime)["chat"]["id"] == "now1"
     assert "error" in item.open_chat(4)
+
+
+def test_windows_close_when_the_talk_moves_on(monkeypatch):
+    item = make(monkeypatch)
+    item.presentation, item.screen_used_at, item._turn = None, None, None
+    item.windows = [{"kind": "map", "name": "Louise", "id": "map:Louise"}]
+
+    def turn(question, answer, used_screen=False):
+        item.follow_activity({"live": "thinking", "question": question})
+        if used_screen:
+            item.screen_used()
+        item.follow_activity({"live": "idle", "question": question, "answer": answer})
+
+    turn("Hvor langt er hun hjemmefra?", "Hun er cirka 700 km væk.")
+    assert item.windows  # about the map
+    turn("Hvornår var Louise sidst i Danmark?", "Det var i onsdags.")
+    assert item.windows  # names who is on the map
+    turn("Tænd lyset i stuen", "Så er der lys.", used_screen=True)
+    assert item.windows  # Jarvis used the screen himself this time
+    turn("Hvad er klokken?", "Den er kvart over tolv.")
+    assert item.windows == [] and item.history[-1][0]["name"] == "Louise"

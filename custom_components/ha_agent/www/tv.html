@@ -432,6 +432,7 @@
 
   // --- Map: dark map tiles, a pin per person that follows them, and where they went the last hours ---
   const TILE = 256;
+  let mapZoom = 0; // ▲ ▼ on the remote: steps in (+) or out (-) from the zoom that fits everyone
   const PIN_COLORS = ["#5fd4ff", "#ffb547", "#7dff9b", "#ff7ab8"];
   function mercator(lat, lon, zoom) {
     const size = TILE * Math.pow(2, zoom);
@@ -447,7 +448,7 @@
   }
   function mapWindow(entry) {
     entry.body.insertAdjacentHTML("afterbegin", `<div class="tiles"></div><svg class="trails"></svg><div class="pins"></div>
-      <div class="info"></div><div class="credit mono">© OpenStreetMap</div>`);
+      <div class="info"></div><div class="credit mono">▲ ▼ zoom · © OpenStreetMap</div>`);
     const tiles = entry.body.querySelector(".tiles");
     let view = null;
     function fit(people, width, height) {
@@ -464,8 +465,15 @@
         const minX = Math.min.apply(null, xs), maxX = Math.max.apply(null, xs);
         const minY = Math.min.apply(null, ys), maxY = Math.max.apply(null, ys);
         if (maxX - minX <= width * 0.6 && maxY - minY <= height * 0.55 || zoom === 2) {
+          const chosen = Math.min(Math.max(zoom + mapZoom, 2), 18);
+          if (chosen !== zoom) {
+            // Zoomed by hand: keep the first person in the same spot (the middle, a little up and left).
+            const p = mercator(people[0].lat, people[0].lon, chosen);
+            return { zoom: chosen, extra: mapZoom, width, height, x0: Math.round(p[0] - width * 0.55),
+                     y0: Math.round(p[1] - height * 0.45) };
+          }
           // Leave room at the bottom left for the names.
-          return { zoom, width, height, x0: Math.round((minX + maxX) / 2 - width * 0.55),
+          return { zoom, extra: mapZoom, width, height, x0: Math.round((minX + maxX) / 2 - width * 0.55),
                    y0: Math.round((minY + maxY) / 2 - height * 0.45) };
         }
       }
@@ -495,7 +503,7 @@
       const people = win.people || [];
       const width = entry.body.offsetWidth, height = entry.body.offsetHeight;
       if (!people.length || !width || !height) return;
-      if (!view || view.width !== width || view.height !== height || !inside(people)) {
+      if (!view || view.width !== width || view.height !== height || view.extra !== mapZoom || !inside(people)) {
         view = fit(people, width, height);
         drawTiles();
       }
@@ -599,6 +607,7 @@
 
   function layout(windows) {
     const wanted = windows.map((w) => w.id);
+    if (!windows.some((w) => w.kind === "map")) mapZoom = 0; // a new map starts where everyone fits
     open.forEach((entry, id) => {
       if (wanted.indexOf(id) < 0) {
         entry.stop();
@@ -1131,6 +1140,13 @@
       else if (code === 13 && chats[chatPicked]) go(`chat:${chats[chatPicked].id}`);
       else if (code === 10009 || code === 8 || code === 27) go("back");
       else return;
+      event.preventDefault();
+      return;
+    }
+    const maps = Array.from(open.values()).filter((e) => e.win && e.win.kind === "map");
+    if (maps.length && !pres && !isOpen && (code === 38 || code === 40)) {
+      mapZoom = Math.min(Math.max(mapZoom + (code === 38 ? 1 : -1), -8), 8);
+      maps.forEach((e) => e.update && e.update());
       event.preventDefault();
       return;
     }

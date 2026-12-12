@@ -62,3 +62,32 @@ def test_hours_are_clamped():
     assert readtools._hours({"hours": 999}, 24, 168) == 168
     assert readtools._hours({"hours": "x"}, 24, 168) == 24
     assert readtools._hours({}, 12, 72) == 12
+
+
+@pytest.mark.asyncio
+async def test_history_finds_the_last_time_a_phone_was_in_a_country(monkeypatch):
+    from datetime import timedelta
+    from homeassistant.components import recorder
+    from homeassistant.components.recorder import history as rec_history
+    from homeassistant.util import dt as dt_util
+
+    now = dt_util.utcnow()
+    rows = [SimpleNamespace(state=s, last_changed=now - timedelta(hours=h)) for s, h in [
+        ("Havnevej 1, 4000 Roskilde, Danmark", 50), ("Kastrup Lufthavn, 2770 Kastrup, Danmark", 30),
+        ("Aušros g. 42C, 44158 Kaunas, Litauen", 26), ("Aukštaičių g. 51, 44162 Kaunas, Litauen", 1)]]
+
+    class Recorder:
+        async def async_add_executor_job(self, job, *args):
+            return job(*args)
+
+    monkeypatch.setattr(recorder, "get_instance", lambda hass: Recorder())
+    monkeypatch.setattr(rec_history, "get_significant_states", lambda *a: {"sensor.geo": rows})
+    hass = fake_hass(state("sensor.geo", "LGB Galaxy S22+ Geocoded location", rows[-1].state))
+    # The real lookup returns (state, registry entry) pairs.
+    find = lambda h, n: [(h.states.get("sensor.geo"), None)]
+    result = await readtools.run_read_tool(
+        hass, "JarvisHistory", json.dumps({"name": "geocoded", "hours": 720, "contains": "danmark"}), find, None)
+    assert result["matches"] == 2
+    assert "Kastrup" in result["last_match"]["state"]
+    assert result["last_match"]["until"] != "still now"
+    assert result["now"].endswith("Litauen")

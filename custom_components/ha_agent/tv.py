@@ -153,7 +153,9 @@ SCREEN_TOOL = {
                    "conversation=N (1 = the newest earlier one, as numbered on the cards) shows that one, "
                    "conversation=0 goes back to the conversation now. Reading the screen lists them. "
                    "Leave windows and go out to only read what is shown, what was shown before and which "
-                   "cameras exist.",
+                   "cameras exist. When the user moves on to something that has nothing to do with the windows "
+                   "on screen, close them (windows=[]) in the same turn; the screen also closes them by itself "
+                   "when you answer something else without using it.",
     "parameters": {"type": "object", "properties": {
         "windows": {"type": "array", "items": {"type": "object", "properties": {
             "kind": {"type": "string", "enum": list(KINDS), "description": "chat shows your conversation "
@@ -357,6 +359,28 @@ def _number(value):
         return None
 
 
+KIND_WORDS = {
+    "map": ("kort", "hvor er", "placering", "afstand", "hjemmefra", "langt"),
+    "camera": ("kamera", "billede", "video"),
+    "value": ("grad", "temperatur", "kurve", "graf"),
+}
+
+
+def windows_related(text, windows):
+    """Whether a question and its answer are about what is on screen (its name, or words for its kind)."""
+    text = text.casefold()
+    for window in windows:
+        names = [w for w in str(window.get("name") or "").casefold().replace(",", " ").split()
+                 if len(w) >= 3 and w not in ("og", "and", "alle")]
+        if any(n in text for n in names) or any(w in text for w in KIND_WORDS.get(window.get("kind"), ())):
+            return True
+        if window.get("kind") in ("picture", "article", "gallery", "note"):
+            words = [w for w in str(window.get("name") or "").casefold().split() if len(w) >= 4]
+            if any(w in text for w in words):
+                return True
+    return False
+
+
 class TvCanvas:
     """What Jarvis has put on the TV, and the secret the TV page uses."""
 
@@ -376,6 +400,8 @@ class TvCanvas:
         self.thoughts = []  # what Jarvis is looking up right now, newest last
         self.callers = {}  # user id -> phone talking through the TV: name, via, net, at
         self.audio_listeners = set()  # queues of TV pages that play voice relayed through Home Assistant
+        self.screen_used_at = None  # when Jarvis last used his screen or presentation tool
+        self._turn = None  # the question being answered now: text, started, done
 
     async def load(self):
         saved = await self._store.async_load() or {}
@@ -468,6 +494,31 @@ class TvCanvas:
         self._watch()
         async_dispatcher_send(self.hass, TV_SIGNAL)
         return self.describe()
+
+    def screen_used(self):
+        self.screen_used_at = dt_util.utcnow()
+
+    def follow_activity(self, activity):
+        """Windows go when the talk moves on: a question answered without the screen, about something else."""
+        question = str(activity.get("question") or "").strip()
+        thinking = activity.get("live") == "thinking" or activity.get("state") == "thinking"
+        if thinking and question and (not self._turn or self._turn["question"] != question):
+            self._turn = {"question": question, "started": dt_util.utcnow(), "done": False}
+            return
+        answer = str(activity.get("answer") or "")
+        turn = self._turn
+        if (not turn or turn["done"] or question != turn["question"] or not answer
+                or activity.get("live", "idle") != "idle"):
+            return
+        turn["done"] = True
+        if not self.windows or self.presentation or (self.screen_used_at and self.screen_used_at >= turn["started"]):
+            return
+        if windows_related(question + " " + answer, self.windows):
+            return
+        self._remember()
+        self.windows = []
+        self._watch()
+        async_dispatcher_send(self.hass, TV_SIGNAL)
 
     def _remember(self):
         """Keep what is on screen now, so Jarvis (or the remote) can go back to it."""
@@ -1085,6 +1136,7 @@ async def run_screen_tool(hass, arguments):
     canvas = _canvas(hass)
     if not canvas:
         return {"error": "The TV canvas is not running"}
+    canvas.screen_used()
     try:
         arguments = json.loads(arguments or "{}")
     except ValueError:
@@ -1102,6 +1154,7 @@ async def run_present_tool(hass, arguments, tmdb_key=None):
     canvas = _canvas(hass)
     if not canvas:
         return {"error": "The TV canvas is not running"}
+    canvas.screen_used()
     try:
         arguments = json.loads(arguments or "{}")
     except ValueError:
