@@ -1,3 +1,10 @@
+# v0.18.5
+
+- "Start en ny samtale" is an instruction, not part of the new conversation: that exchange is left out,
+  also from the TV while Jarvis answers it, and the conversation takes its title from what is said next.
+- The transcription knows Jarvis' own commands (new conversation, old conversations, close windows,
+  presentations), so they are written down as said.
+
 # v0.18.4
 
 - A presentation from an earlier question is cleared as soon as Jarvis starts looking something up for a

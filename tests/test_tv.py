@@ -511,3 +511,25 @@ def test_an_older_presentation_steps_aside_when_jarvis_looks_up_something_new(mo
     item.presentation = {"title": "Indeklima", "chapters": [], "started": "2999-01-01T00:00:00+00:00"}
     item.looking_up()
     assert item.presentation
+
+
+def test_the_words_that_start_a_new_conversation_are_left_out_of_it(monkeypatch):
+    from datetime import datetime, timezone
+    from custom_components.ha_agent.runtime import remember_in_chats
+
+    item = make(monkeypatch)
+    item.presentation = None
+    item.windows = []
+    item._turn = None
+    runtime = SimpleNamespace(chats=[], exchanges=[], activity={"state": "idle"})
+    monkeypatch.setattr(tv, "_runtime", lambda hass: runtime)
+    item.follow_activity({"live": "thinking", "question": "Standby stand 2"})
+    item.open_chat("new")
+    assert item.snapshot(runtime)["chat"]["skip"] == "Standby stand 2"
+    at = datetime.now(timezone.utc).isoformat()
+    runtime.chats = remember_in_chats(runtime.chats, "Standby stand 2", "Ny samtale. Hvad vil du tale om?", at)
+    snap = item.snapshot(runtime)
+    assert snap["chat"]["count"] == 0 and not snap["chat"]["skip"]
+    runtime.chats = remember_in_chats(runtime.chats, "Hvor varmt er der i stuen?", "21 grader.", at)
+    snap = item.snapshot(runtime)
+    assert snap["chat"]["count"] == 1 and snap["chat"]["title"] == "Hvor varmt er der i stuen"

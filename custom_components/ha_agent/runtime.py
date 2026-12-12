@@ -75,9 +75,12 @@ def earlier_chats(chats, now=None):
     return sorted(others, key=lambda c: chat_active_at(c) or datetime.min.replace(tzinfo=dt_util.UTC), reverse=True)
 
 
-def start_chat(chats, now=None):
-    """A new, empty conversation that the next exchange goes into."""
+def start_chat(chats, now=None, asked_by=None):
+    """A new, empty conversation that the next exchange goes into. asked_by: the words that asked for it;
+    that exchange is an instruction, not part of the new conversation, so it is left out."""
     chat = {"id": uuid.uuid4().hex[:8], "exchanges": [], "touched": (now or dt_util.utcnow()).isoformat()}
+    if asked_by:
+        chat["skip"] = asked_by
     kept = [c for c in chats if c.get("exchanges")]
     return (kept + [chat])[-MAX_CHATS:], chat
 
@@ -97,6 +100,11 @@ def remember_in_chats(chats, question, answer, at, who=None):
     if target is None:
         target = {"id": uuid.uuid4().hex[:8], "exchanges": []}
         chats = (chats + [target])[-MAX_CHATS:]
+    if target.get("skip"):
+        # The first exchange after "start en ny samtale": that request itself, left out.
+        changed = {k: v for k, v in target.items() if k != "skip"}
+        if target["skip"] == question or not target["exchanges"]:
+            return [changed if c is target else c for c in chats]
     updated = remember_exchange(target["exchanges"], question, answer, at, who)
     if updated is target["exchanges"]:
         return chats

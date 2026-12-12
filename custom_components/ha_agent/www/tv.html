@@ -1068,7 +1068,9 @@
     if (live !== "idle") {
       const last = list[list.length - 1];
       const question = attributes.question && attributes.question !== "…" ? attributes.question : "";
-      if (!last || (question && last.question !== question) || (!question && live === "listening")) {
+      if (chat && chat.skip && question === chat.skip) {
+        // The words that started this new conversation are not part of it.
+      } else if (!last || (question && last.question !== question) || (!question && live === "listening")) {
         list.push({ question: question, answer: live === "speaking" ? attributes.answer || "" : "", live: live, now: true });
       } else if (live === "speaking" && attributes.answer && attributes.answer !== last.answer) {
         list[list.length - 1] = Object.assign({}, last, { answer: attributes.answer, live: live, now: true });

@@ -138,6 +138,11 @@ def realtime_tools(api_instance):
     from .conversation import format_tools
     return [{k: tool[k] for k in ("type", "name", "description", "parameters")} for tool in format_tools(api_instance)]
 
+# Things said to Jarvis himself, so the transcription knows them ("start ny samtale" came out as "Standby stand 2").
+COMMAND_PHRASES = ["start en ny samtale", "start ny samtale", "ny chat", "vis mine gamle samtaler",
+                   "luk vinduerne", "stop præsentationen", "næste kapitel"]
+
+
 def transcribe_words(hass):
     """Names the transcription should know: the people in the house and the exposed devices."""
     names = [state.name for state in hass.states.async_all("person")]
@@ -155,7 +160,7 @@ def transcribe_words(hass):
 def session_config(deployment, instructions, tools, voice=VOICE, transcribe=TRANSCRIBE_MODEL, words=(),
                    push_to_talk=False):
     """push_to_talk: the page says when a turn ends (button released), not Azure's voice detection."""
-    prompt = ", ".join(["Jarvis", *words])[:800]
+    prompt = ", ".join(["Jarvis", *COMMAND_PHRASES, *words])[:800]
     return {"type": "realtime", "model": deployment, "instructions": instructions, "tools": tools,
             "tool_choice": "auto",
             "audio": {"input": {"transcription": {"model": transcribe, "language": "da", "prompt": prompt},

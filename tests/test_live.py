@@ -31,8 +31,9 @@ def test_session_config_is_danish_with_tools_and_server_turn_detection():
 def test_transcription_knows_the_household_names():
     config = session_config("d", "i", [], "marin", "gpt-4o-transcribe", ["Louise", "Gulvlampe"])
     transcription = config["audio"]["input"]["transcription"]
+    assert transcription["prompt"].startswith("Jarvis, start en ny samtale")
     assert transcription["model"] == "gpt-4o-transcribe"
-    assert transcription["prompt"] == "Jarvis, Louise, Gulvlampe"
+    assert transcription["prompt"].endswith("Louise, Gulvlampe")
 
 def test_push_to_talk_leaves_turns_to_the_page_and_whisper_is_the_default():
     config = session_config("d", "i", [], push_to_talk=True)

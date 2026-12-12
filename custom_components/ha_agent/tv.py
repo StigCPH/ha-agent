@@ -570,7 +570,8 @@ class TvCanvas:
         if isinstance(which, str) and which.strip().isdigit():
             which = int(which.strip())
         if which in ("new", "ny"):
-            chats, _ = start_chat(chats)
+            turn = getattr(self, "_turn", None)
+            chats, _ = start_chat(chats, asked_by=turn["question"] if turn and not turn["done"] else None)
             self._chat_before = None
             note = ("A new conversation has started and the screen is cleared. What was said before in this "
                     "session belongs to the old one: do not refer to it unless the user asks.")
@@ -931,7 +932,8 @@ class TvCanvas:
                                                   for c in presentation["chapters"]]
         result["active"] = self.active() if getattr(self, "is_exposed", None) else []
         shown, earlier_open, earlier = self._shown_chat()
-        result["chat"] = shown and dict(chat_summary(shown), old=earlier_open, exchanges=shown["exchanges"])
+        result["chat"] = shown and dict(chat_summary(shown), old=earlier_open, exchanges=shown["exchanges"],
+                                        skip=shown.get("skip"))
         result["chats"] = [chat_summary(c) for c in earlier]
         result["chat_picker"] = getattr(self, "chat_picker", False)
         result["callers"] = [{k: c[k] for k in ("name", "via", "net")} for c in getattr(self, "callers", {}).values()
