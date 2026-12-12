@@ -152,8 +152,12 @@ def _voice(runtime):
     return entity.current_option if entity else VOICE
 
 def _own_instructions(runtime):
+    """The long instructions from the integration's options (several lines), then the short dashboard field."""
     entity = getattr(runtime, "live_instructions", None)
-    return (entity.native_value or "").strip() if entity else ""
+    short = (entity.native_value or "").strip() if entity else ""
+    entry = getattr(runtime, "entry", None)
+    long = str((getattr(entry, "options", None) or {}).get("live_instructions_long") or "").strip()[:2000]
+    return "\n\n".join(part for part in (long, short) if part)
 
 def _greets(runtime):
     entity = getattr(runtime, "live_greeting", None)
@@ -293,6 +297,9 @@ def ws_report(hass, connection, msg):
     values = {"state": "thinking" if msg["state"] == "thinking" else "idle", "live": msg["state"],
               "reported_at": dt_util.utcnow().isoformat(),
               "question": msg.get("question"), "answer": msg.get("answer")}
+    user = getattr(connection, "user", None)
+    if msg.get("answer") and user is not None and getattr(user, "name", None):
+        values["who"] = user.name.split()[0]
     if msg.get("answer"):
         values["answered_at"] = dt_util.utcnow().isoformat()
     runtime.set_activity(**{k: v for k, v in values.items() if v is not None})

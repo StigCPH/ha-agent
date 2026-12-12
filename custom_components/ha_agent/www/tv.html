@@ -157,6 +157,65 @@
   #recent .q { color: #7dd3fc; font-size: 2vh; }
   #recent .a { font-size: 2vh; font-weight: 300; line-height: 1.35; max-height: 5.6vh; overflow: hidden; }
 
+  /* The conversation: Jarvis to the side, the exchanges as speech bubbles, newest at the bottom */
+  #recent { display: none; }
+  #stage.chatting #orb { top: 20vh; right: auto; bottom: auto; left: 5vw; width: 30vh; height: 30vh; }
+  #stage.picking #orb { top: 9vh; right: auto; bottom: auto; left: 3vw; width: 17vh; height: 17vh; z-index: 5; }
+  #chatinfo { position: absolute; left: 4.6vw; top: 63vh; width: 22vw; display: none; }
+  #stage.chatting #chatinfo { display: block; animation: fade 0.8s both; }
+  #chatinfo .k { font-size: 1.1vh; color: #5fd4ff; }
+  #chatinfo .k.old { color: #ffb547; }
+  #chatinfo .h { font-size: 2.8vh; font-weight: 500; margin-top: 1vh; line-height: 1.2; }
+  #chatinfo .w { font-size: 1.1vh; color: #8fb3c9; margin-top: 1.2vh; }
+  #chatview { position: absolute; left: 31vw; right: 6vw; top: 9vh; bottom: 9vh; overflow: hidden; display: none;
+    -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 13vh); mask-image: linear-gradient(180deg, transparent 0, #000 13vh); }
+  #stage.chatting #chatview { display: block; }
+  #chatview .col { position: absolute; left: 0; right: 0; bottom: 0; transition: transform 0.6s cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .ex { transition: opacity 0.5s; }
+  .ex.dim { opacity: 0.42; }
+  .bub { position: relative; box-sizing: border-box; max-width: 78%; padding: 1.8vh 1.4vw 2vh; margin-bottom: 2.4vh; }
+  .bub .k { font-size: 1.1vh; margin-bottom: 0.8vh; }
+  .bub .t { font-size: 2.5vh; line-height: 1.38; overflow: hidden; }
+  .ex.dim .bub .t { max-height: 13.8vh; }
+  .bub.me { margin-left: auto; display: table; background: rgba(255, 181, 71, 0.07); border: 1px solid rgba(255, 181, 71, 0.32);
+    border-radius: 2vh 2vh 0.4vh 2vh; }
+  .bub.me .k { color: #ffb547; text-align: right; }
+  .bub.jv { display: table; background: rgba(8, 22, 36, 0.82); border: 1px solid rgba(95, 212, 255, 0.3); border-radius: 2vh 2vh 2vh 0.4vh; }
+  .bub.jv .k { color: #5fd4ff; }
+  .ex.focus .bub.jv { border-color: rgba(95, 212, 255, 0.75); box-shadow: 0 0 5vh rgba(95, 212, 255, 0.12); }
+  .bub .coming { color: #4d6a7c; }
+  .bub .caret { display: inline-block; width: 0.3vh; height: 2.4vh; margin: 0 0.2vw -0.4vh; background: #5fd4ff; animation: blink 1s infinite; }
+  .bub .dots i { display: inline-block; width: 0.8vh; height: 0.8vh; margin-right: 0.6vh; border-radius: 50%; background: #5fd4ff;
+    animation: blink 1.2s infinite; }
+  .bub .dots i:nth-child(2) { animation-delay: 0.2s; } .bub .dots i:nth-child(3) { animation-delay: 0.4s; }
+  #chatrail { position: absolute; right: 2.6vw; top: 9vh; bottom: 9vh; width: 2vh; display: none; }
+  #stage.chatting #chatrail { display: block; }
+  #chatrail .line { position: absolute; left: 0.9vh; width: 2px; background: rgba(95, 212, 255, 0.18); }
+  #chatrail i { position: absolute; left: 0.4vh; width: 1.2vh; height: 1.2vh; margin-top: -0.6vh; border-radius: 50%;
+    background: rgba(95, 212, 255, 0.35); transition: all 0.4s; }
+  #chatrail i.on { left: 0.1vh; width: 1.8vh; height: 1.8vh; margin-top: -0.9vh; background: #5fd4ff; box-shadow: 0 0 1.6vh #5fd4ff; }
+  #chathint { position: absolute; left: 31vw; bottom: 3.2vh; font-size: 1.2vh; color: #6f93a8; display: none; }
+  #stage.chatting #chathint { display: block; }
+  /* Earlier conversations: five cards, chosen with the remote or by voice */
+  #chats { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 4; display: none; background: rgba(3, 7, 13, 0.92); }
+  #stage.picking #chats { display: block; animation: fade 0.5s both; }
+  #chats .say { position: absolute; left: 13vw; top: 11vh; font-size: 2.6vh; line-height: 1.4; max-width: 50vw;
+    padding: 1.8vh 1.4vw 2vh; background: rgba(8, 22, 36, 0.82); border: 1px solid rgba(95, 212, 255, 0.3); border-radius: 2vh 2vh 2vh 0.4vh; }
+  #chats .say .k { font-size: 1.1vh; color: #5fd4ff; margin-bottom: 0.8vh; }
+  #chats .row { position: absolute; left: 7vw; right: 7vw; top: 38vh; height: 46vh; }
+  #chats .card { position: absolute; top: 3vh; width: 15vw; height: 39vh; box-sizing: border-box; padding: 2.8vh 1.4vw;
+    background: rgba(8, 22, 36, 0.8); border: 1px solid rgba(95, 212, 255, 0.22); opacity: 0.55; transition: all 0.35s; }
+  #chats .card.on { top: 0; height: 45vh; opacity: 1; border-color: rgba(95, 212, 255, 0.8); box-shadow: 0 0 6vh rgba(95, 212, 255, 0.18);
+    background: rgba(10, 30, 48, 0.92); }
+  #chats .card .n { font-size: 1.2vh; color: #5fd4ff; }
+  #chats .card svg { display: block; width: 7.4vh; height: 7.4vh; margin: 3vh 0 2.6vh; }
+  #chats .card .h { font-size: 2.6vh; font-weight: 500; line-height: 1.2; max-height: 6.4vh; overflow: hidden; }
+  #chats .card .w { font-size: 1.1vh; color: #8fb3c9; margin-top: 1.1vh; }
+  #chats .card .q { font-size: 1.8vh; color: #b9d3e2; margin-top: 2vh; line-height: 1.4; font-style: italic; font-weight: 300;
+    max-height: 10vh; overflow: hidden; }
+  #chats .none { position: absolute; left: 7vw; top: 45vh; font-size: 2.4vh; color: #8fb3c9; }
+  #chats .hint { position: absolute; left: 7vw; bottom: 5vh; font-size: 1.2vh; color: #6f93a8; }
+
   /* Presentations: one chapter at a time, the one before pushed back into the dark */
   #present { position: absolute; top: 8vh; left: 4vw; right: 17vw; bottom: 19vh; display: none; perspective: 2200px; }
   #stage.presenting #present { display: block; }
@@ -266,7 +325,10 @@
 <body>
 <div id="stage">
   <div id="top"><div class="who mono"><b>Jarvis</b><span id="topic"></span></div><div id="callers" class="mono"></div><div id="clock" class="mono"></div></div>
-  <div id="recent"></div><div id="windows"></div><div id="present"></div><div id="thoughts"></div>
+  <div id="recent"></div><div id="chatview"><div class="col"></div></div><div id="chatrail"></div>
+  <div id="chatinfo"></div><div id="chathint" class="mono"></div>
+  <div id="chats"><div class="say"><div class="k mono">Jarvis</div>Her er dine seneste samtaler. Sig hvilken, eller vælg med fjernbetjeningen.</div>
+    <div class="row"></div><div class="hint mono">◀ ▶ vælg&nbsp;&nbsp;·&nbsp;&nbsp;OK åbn&nbsp;&nbsp;·&nbsp;&nbsp;tilbage lukker&nbsp;&nbsp;·&nbsp;&nbsp;eller sig “nummer to”</div></div><div id="windows"></div><div id="present"></div><div id="thoughts"></div>
   <div id="rail"><div class="head mono">Aktivt</div><div class="list"></div></div>
   <div id="bar"><div id="status" class="mono"></div><div id="subtitle"></div>
     <div id="chapters"><div class="line"><div></div></div><div class="names mono"></div></div></div>
@@ -300,6 +362,7 @@
     document.getElementById("orb").appendChild(card);
     card.hass = hassFrom(conversation);
     card.voiceLevel = voiceLevel;
+    syncCompact();
   }
 
   function esc(text) {
@@ -873,9 +936,10 @@
     pondering = on;
     ponderedSince = Date.now();
     // Jarvis in the middle is only his orb, not his whole home screen.
-    if (card) { if (on) card.setAttribute("compact", ""); else card.removeAttribute("compact"); }
     stage.classList.toggle("pondering", on);
     busy();
+    drawChat();
+    syncCompact();
     if (!on && pres && pres.scene) {
       // The chapter on screen builds itself in again now that it can be seen.
       pres.scene.style.animation = "none";
@@ -922,6 +986,120 @@
     document.getElementById("recent").innerHTML = exchanges.slice(-3).map((ex) => `<div class="ex">
       ${ex.question ? `<div class="q">${esc(ex.question)}</div>` : ""}<div class="a">${esc(ex.answer)}</div></div>`).join("");
   }
+  // --- The conversation on the home screen, as speech bubbles; earlier ones as cards ---
+  const CHAT_ICONS = {
+    pin: '<path d="M40 74C40 74 14 46 14 30a26 26 0 0 1 52 0C66 46 40 74 40 74Z" fill="none" stroke="#5fd4ff" stroke-width="2.5"/><circle cx="40" cy="30" r="9" fill="none" stroke="#ffb547" stroke-width="2.5"/>',
+    phone: '<rect x="22" y="6" width="36" height="68" rx="6" fill="none" stroke="#5fd4ff" stroke-width="2.5"/><line x1="34" y1="64" x2="46" y2="64" stroke="#ffb547" stroke-width="2.5"/>',
+    temp: '<path d="M34 12a6 6 0 0 1 12 0v34a14 14 0 1 1-12 0Z" fill="none" stroke="#5fd4ff" stroke-width="2.5"/><circle cx="40" cy="58" r="6" fill="#ffb547"/><line x1="40" y1="24" x2="40" y2="52" stroke="#ffb547" stroke-width="3"/>',
+    weather: '<path d="M22 54h36a12 12 0 0 0 0-24a18 18 0 0 0-34 4a10 10 0 0 0-2 20Z" fill="none" stroke="#5fd4ff" stroke-width="2.5"/><path d="M30 62l-3 8M42 62l-3 8M54 62l-3 8" stroke="#ffb547" stroke-width="2.5"/>',
+    camera: '<rect x="8" y="24" width="46" height="34" rx="4" fill="none" stroke="#5fd4ff" stroke-width="2.5"/><path d="M54 36l18-10v30l-18-10Z" fill="none" stroke="#5fd4ff" stroke-width="2.5"/><circle cx="20" cy="34" r="3" fill="#ffb547"/>',
+    light: '<path d="M28 50a20 20 0 1 1 24 0v8H28Z" fill="none" stroke="#5fd4ff" stroke-width="2.5"/><path d="M30 66h20M34 73h12" stroke="#ffb547" stroke-width="2.5"/>',
+    music: '<path d="M30 60V16l34-6v42" fill="none" stroke="#5fd4ff" stroke-width="2.5"/><circle cx="22" cy="60" r="8" fill="none" stroke="#ffb547" stroke-width="2.5"/><circle cx="56" cy="52" r="8" fill="none" stroke="#ffb547" stroke-width="2.5"/>',
+    list: '<rect x="14" y="8" width="52" height="66" rx="3" fill="none" stroke="#5fd4ff" stroke-width="2.5"/><path d="M24 26h32M24 40h32M24 54h20" stroke="#5fd4ff" stroke-opacity=".7" stroke-width="2.5"/><path d="M50 52l5 5l9-11" stroke="#ffb547" stroke-width="2.5" fill="none"/>',
+    calendar: '<rect x="10" y="14" width="60" height="56" rx="4" fill="none" stroke="#5fd4ff" stroke-width="2.5"/><path d="M10 30h60M26 8v12M54 8v12" stroke="#5fd4ff" stroke-width="2.5"/><rect x="44" y="42" width="12" height="12" fill="#ffb547"/>',
+    film: '<circle cx="40" cy="40" r="32" fill="none" stroke="#5fd4ff" stroke-width="2.5"/><circle cx="40" cy="40" r="22" fill="none" stroke="#5fd4ff" stroke-opacity=".5" stroke-width="2" stroke-dasharray="4 5"/><path d="M40 4v8M72 34h-8M8 34h8M24 12l4 6M56 12l-4 6" stroke="#ffb547" stroke-width="2.5"/>',
+    chat: '<path d="M10 14h60v38H36l-14 12V52H10Z" fill="none" stroke="#5fd4ff" stroke-width="2.5"/><path d="M22 30h36M22 40h24" stroke="#ffb547" stroke-width="2.5"/>',
+  };
+  const chatView = document.getElementById("chatview");
+  let chat = null, chats = [], chatPicker = false, chatPicked = 0, chatFocus = -1, chatFollow = true, chatting = false;
+  let speakingSince = 0, speakingAnswer = "";
+  function hhmm(at) {
+    const when = at ? new Date(at) : null;
+    return when && !isNaN(when) ? when.toLocaleTimeString("da-DK", { hour: "2-digit", minute: "2-digit" }) : "";
+  }
+  function day(at) {
+    const when = new Date(at);
+    if (!at || isNaN(when)) return "";
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const days = Math.round((today - new Date(when.getFullYear(), when.getMonth(), when.getDate())) / 86400000);
+    const name = days === 0 ? "I dag" : days === 1 ? "I går" : days < 7
+      ? when.toLocaleDateString("da-DK", { weekday: "long" }) : when.toLocaleDateString("da-DK", { day: "numeric", month: "short" });
+    return `${name.charAt(0).toUpperCase()}${name.slice(1)} ${hhmm(at)}`;
+  }
+  // The exchanges to show: the saved ones, and the one going on now until it is saved.
+  function bubbles() {
+    const list = chat ? chat.exchanges.slice() : [];
+    const attributes = lastConversation.attributes || {};
+    const live = attributes.live || "idle";
+    if (live !== "idle" && !(chat && chat.old)) {
+      const last = list[list.length - 1];
+      const question = attributes.question && attributes.question !== "…" ? attributes.question : "";
+      if (!last || (question && last.question !== question) || (!question && live === "listening")) {
+        list.push({ question: question, answer: live === "speaking" ? attributes.answer || "" : "", live: live, now: true });
+      } else if (live === "speaking" && attributes.answer && attributes.answer !== last.answer) {
+        list[list.length - 1] = Object.assign({}, last, { answer: attributes.answer, live: live, now: true });
+      }
+    }
+    return list;
+  }
+  function answerHtml(ex) {
+    if (ex.now && !ex.answer) return '<span class="dots"><i></i><i></i><i></i></span>';
+    if (!(ex.now && ex.live === "speaking")) return esc(ex.answer);
+    if (speakingAnswer !== ex.answer.slice(0, speakingAnswer.length) || !speakingSince) speakingSince = Date.now();
+    speakingAnswer = ex.answer;
+    const said = Math.min(ex.answer.length, Math.round((Date.now() - speakingSince) / 1000 * SPEECH_RATE));
+    const cut = said >= ex.answer.length ? said : Math.max(0, ex.answer.lastIndexOf(" ", said));
+    return cut >= ex.answer.length ? esc(ex.answer)
+      : `${esc(ex.answer.slice(0, cut))}<span class="caret"></span><span class="coming">${esc(ex.answer.slice(cut))}</span>`;
+  }
+  function drawChat() {
+    const list = bubbles();
+    const wanted = !open.size && !pres && !pondering && !switcher.classList.contains("open") && !chatPicker && list.length > 0;
+    if (wanted !== chatting) {
+      chatting = wanted;
+      stage.classList.toggle("chatting", chatting);
+      syncCompact();
+    }
+    if (!chatting) return;
+    if (chatFollow || chatFocus < 0 || chatFocus >= list.length) chatFocus = list.length - 1;
+    const html = list.map((ex, i) => `<div class="ex${i === chatFocus ? " focus" : " dim"}">
+      ${ex.question || ex.now ? `<div class="bub me"><div class="k mono">${esc(ex.who || "Dig")}${ex.at ? " · " + hhmm(ex.at) : ""}</div>
+        <div class="t">${ex.question ? esc(ex.question) : '<span class="dots"><i></i><i></i><i></i></span>'}</div></div>` : ""}
+      ${ex.now && !ex.question ? "" : `<div class="bub jv"><div class="k mono">Jarvis${ex.now && ex.live === "speaking" ? " · taler" : ""}</div>
+        <div class="t">${answerHtml(ex)}</div>${i === chatFocus ? CORNERS : ""}</div>`}</div>`).join("");
+    const col = chatView.querySelector(".col");
+    if (col.key !== html) {
+      col.key = html;
+      col.innerHTML = html;
+    }
+    // Scroll so the exchange in focus sits at the bottom.
+    const focused = col.children[chatFocus];
+    const below = focused ? col.offsetHeight - (focused.offsetTop + focused.offsetHeight) : 0;
+    col.style.transform = `translateY(${below}px)`;
+    const info = chat ? `<div class="k mono${chat.old ? " old" : ""}">${chat.old ? "Tidligere samtale" : "Samtale"}</div>
+      <div class="h">${esc(chat.title)}</div><div class="w mono">${esc(day(chat.at))} · ${chat.count} spørgsmål</div>`
+      : `<div class="k mono">Samtale</div><div class="h">Ny samtale</div>`;
+    const panel = document.getElementById("chatinfo");
+    if (panel.key !== info) { panel.key = info; panel.innerHTML = info; }
+    const rail = document.getElementById("chatrail");
+    const height = rail.offsetHeight, step = Math.min(height / Math.max(list.length, 1), height * 0.12);
+    const railHtml = `<div class="line" style="top:${height - step * (list.length - 1) - step / 2}px;height:${step * (list.length - 1)}px"></div>`
+      + list.map((ex, i) => `<i class="${i === chatFocus ? "on" : ""}" style="top:${height - step * (list.length - 1 - i) - step / 2}px"></i>`).join("");
+    if (rail.key !== railHtml) { rail.key = railHtml; rail.innerHTML = railHtml; }
+    document.getElementById("chathint").innerHTML = (list.length > 1 ? "▲ ▼ bladr i samtalen&nbsp;&nbsp;·&nbsp;&nbsp;" : "")
+      + (chats.length ? "◀ gamle samtaler" : "") + (chat && chat.old ? "&nbsp;&nbsp;·&nbsp;&nbsp;tilbage = samtalen nu" : "");
+  }
+  function drawChats() {
+    stage.classList.toggle("picking", chatPicker);
+    if (!chatPicker) return;
+    if (chatPicked >= chats.length) chatPicked = Math.max(0, chats.length - 1);
+    const row = document.querySelector("#chats .row");
+    const width = row.offsetWidth;
+    const slot = chats.length ? Math.min(width / chats.length, width / 5) : 0;
+    const html = chats.length ? chats.map((c, i) => `<div class="card${i === chatPicked ? " on" : ""}" style="left:${i * slot}px">
+      <div class="n mono">${i + 1}</div><svg viewBox="0 0 80 80">${CHAT_ICONS[c.icon] || CHAT_ICONS.chat}</svg>
+      <div class="h">${esc(c.title)}</div><div class="w mono">${esc(day(c.at))} · ${c.count} spørgsmål</div>
+      <div class="q">“${esc(c.first)}”</div>${i === chatPicked ? CORNERS : ""}</div>`).join("")
+      : '<div class="none">Der er ingen tidligere samtaler endnu.</div>';
+    if (row.key !== html) { row.key = html; row.innerHTML = html; }
+  }
+  function syncCompact() {
+    // Jarvis beside the conversation (or in the middle while he thinks) is only his orb, not his whole home screen.
+    if (!card) return;
+    if (pondering || chatting || chatPicker) card.setAttribute("compact", ""); else card.removeAttribute("compact");
+  }
+  setInterval(() => { if (chatting) drawChat(); }, 250);
+
   let picked = -1;
   const switcher = document.getElementById("switcher");
   function go(to) {
@@ -948,6 +1126,33 @@
   document.addEventListener("keydown", (event) => {
     const code = event.keyCode;
     const isOpen = switcher.classList.contains("open");
+    if (chatPicker) {
+      if (code === 37 || code === 39) { chatPicked = Math.min(Math.max(chatPicked + (code === 39 ? 1 : -1), 0), chats.length - 1); drawChats(); }
+      else if (code === 13 && chats[chatPicked]) go(`chat:${chats[chatPicked].id}`);
+      else if (code === 10009 || code === 8 || code === 27) go("back");
+      else return;
+      event.preventDefault();
+      return;
+    }
+    if (chatting && (code === 38 || code === 40)) {
+      const count = bubbles().length;
+      chatFocus = Math.min(Math.max(chatFocus + (code === 40 ? 1 : -1), 0), count - 1);
+      chatFollow = chatFocus === count - 1;
+      drawChat();
+      event.preventDefault();
+      return;
+    }
+    if (!open.size && !pres && !isOpen && code === 37) {
+      chatPicked = 0;
+      go("chats");
+      event.preventDefault();
+      return;
+    }
+    if (chatting && chat && chat.old && (code === 10009 || code === 8 || code === 27)) {
+      go("chat:current");
+      event.preventDefault();
+      return;
+    }
     if (pres && (code === 37 || code === 39)) {
       showChapter(pres.current + (code === 39 ? 1 : -1));
     } else if (code === 37 || code === 39) {
@@ -1101,7 +1306,11 @@
     makeCard(lastConversation);
     if (card) card.hass = hassFrom(lastConversation);
     exchanges = data.exchanges || [];
-    drawRecent();
+    const before = chat && chat.id;
+    chat = data.chat || null;
+    if (!chat || chat.id !== before) { chatFocus = -1; chatFollow = true; }
+    chats = data.chats || [];
+    if (!!data.chat_picker !== chatPicker) { chatPicker = !!data.chat_picker; chatPicked = 0; syncCompact(); }
     layout(data.windows || []);
     drawRail(data.active);
     drawCallers(data.callers);
@@ -1115,6 +1324,8 @@
     showStatus(lastConversation);
     if (switcher.classList.contains("open")) drawSwitcher();
     busy();
+    drawChats();
+    drawChat();
     if (data.call) answerCall(data.call);
   }
 

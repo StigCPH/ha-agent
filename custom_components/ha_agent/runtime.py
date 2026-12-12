@@ -1,6 +1,8 @@
 """Persistent previews and single-flight school-plan analysis."""
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta
+import re
+import uuid
 from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -11,9 +13,58 @@ from .const import ACTIVITY_SIGNAL, DOMAIN, SIGNAL
 from .plan import plain_text, source_key, task_instructions, validate_plan, PLAN_SCHEMA
 
 MAX_EXCHANGES = 20
+MAX_CHATS = 12
+CHAT_GAP = timedelta(minutes=30)
+# What a conversation was about, for its icon on the TV: the first that matches its questions.
+CHAT_ICONS = (
+    ("pin", r"hvor er|kort|placering|position|adresse|where is|map"),
+    ("phone", r"telefon|mobil|phone|galaxy|iphone"),
+    ("temp", r"temperatur|grader|varm|kold|frost|°"),
+    ("weather", r"vejr|regn|sne|blæs|weather"),
+    ("camera", r"kamera|camera|video"),
+    ("light", r"\blys|lampe|light"),
+    ("music", r"musik|spotify|sang|music|afspil"),
+    ("list", r"indkøb|liste|husk|handle|shopping"),
+    ("calendar", r"kalender|aftale|i morgen|uge|skole|calendar"),
+    ("film", r"film|serie|stargate|fortæl om|præsent"),
+)
 
 
-def remember_exchange(log, question, answer, at):
+def _time(text):
+    try:
+        return datetime.fromisoformat(str(text))
+    except ValueError:
+        return None
+
+
+def chat_summary(chat):
+    """Title, icon and size of one conversation, for the TV's list of earlier ones."""
+    exchanges = chat.get("exchanges") or []
+    first = next((e["question"] for e in exchanges if e.get("question")), "") or (exchanges[0]["answer"] if exchanges else "")
+    title = re.sub(r"^(hej |hey )?jarvis[,!.]?\s*", "", first.strip(), flags=re.IGNORECASE).rstrip("?.! ")
+    title = title[:1].upper() + title[1:]
+    if len(title) > 42:
+        title = title[:40].rsplit(" ", 1)[0] + " …"
+    words = " ".join(e.get("question") or "" for e in exchanges).casefold()
+    icon = next((name for name, pattern in CHAT_ICONS if re.search(pattern, words)), "chat")
+    return {"id": chat["id"], "title": title or "Samtale", "icon": icon, "first": first[:120],
+            "at": exchanges[0]["at"] if exchanges else None, "count": len(exchanges)}
+
+
+def remember_in_chats(chats, question, answer, at, who=None):
+    """Put a finished exchange in its conversation; half an hour of quiet starts a new one."""
+    last = chats[-1] if chats else None
+    then, now = _time(last["exchanges"][-1]["at"]) if last and last["exchanges"] else None, _time(at)
+    if last is None or then is None or now is None or now - then > CHAT_GAP:
+        last = {"id": uuid.uuid4().hex[:8], "exchanges": []}
+        chats = (chats + [last])[-MAX_CHATS:]
+    updated = remember_exchange(last["exchanges"], question, answer, at, who)
+    if updated is last["exchanges"]:
+        return chats
+    return chats[:-1] + [dict(last, exchanges=updated)]
+
+
+def remember_exchange(log, question, answer, at, who=None):
     """Add a finished question and answer to the log. A longer answer to the same question replaces the
     shorter one, because the page reports the answer again as it grows and after tool calls."""
     question = (question or "").strip()
@@ -24,9 +75,11 @@ def remember_exchange(log, question, answer, at):
     if log and log[-1]["answer"] == answer:
         return log
     entry = {"question": question, "answer": answer, "at": at}
+    if who:
+        entry["who"] = who
     last = log[-1] if log else None
     if last and (answer.startswith(last["answer"]) or (question and last["question"] == question)):
-        return log[:-1] + [dict(entry, question=question or last["question"])]
+        return log[:-1] + [dict(entry, question=question or last["question"], **({"who": last["who"]} if last.get("who") and not who else {}))]
     return (log + [entry])[-MAX_EXCHANGES:]
 
 
@@ -40,13 +93,19 @@ class Runtime:
         self.lock = asyncio.Lock()
         self.activity: dict[str, Any] = {"state": "idle"}
         self.exchanges: list[dict[str, Any]] = []
+        self.chats: list[dict[str, Any]] = []
+        self.chat_store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.chats")
 
     def set_activity(self, **values):
         """What the conversation agent is doing now, for the Conversation sensor."""
         self.activity = values
         if values.get("answer") and values.get("live", "idle") == "idle":
-            self.exchanges = remember_exchange(self.exchanges, values.get("question"), values.get("answer"),
-                                               values.get("answered_at") or dt_util.utcnow().isoformat())
+            at = values.get("answered_at") or dt_util.utcnow().isoformat()
+            self.exchanges = remember_exchange(self.exchanges, values.get("question"), values.get("answer"), at)
+            chats = remember_in_chats(self.chats, values.get("question"), values.get("answer"), at, values.get("who"))
+            if chats is not self.chats:
+                self.chats = chats
+                self.chat_store.async_delay_save(lambda: {"chats": self.chats}, 10)
         async_dispatcher_send(self.hass, ACTIVITY_SIGNAL + self.entry.entry_id)
 
     async def load(self):
@@ -54,6 +113,9 @@ class Runtime:
         self.preview = saved.get("preview", {})
         self.attempts = saved.get("attempts", {})
         self.last_response = saved.get("last_response", {})
+        self.chats = (await self.chat_store.async_load() or {}).get("chats", [])
+        if self.chats and self.chats[-1]["exchanges"]:
+            self.exchanges = list(self.chats[-1]["exchanges"])
 
     async def save(self):
         await self.store.async_save({"preview": self.preview, "attempts": self.attempts, "last_response": self.last_response})

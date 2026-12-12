@@ -54,7 +54,8 @@
           "auto_analyze": "Analyze when the source changes",
           "llm_hass_api": "Control Home Assistant",
           "live_deployment": "Realtime deployment for Jarvis live (empty = off)",
-          "tmdb_api_key": "TMDB API key or read access token (pictures of films and series on the TV)"
+          "tmdb_api_key": "TMDB API key or read access token (pictures of films and series on the TV)",
+          "live_instructions_long": "Instructions for Jarvis live (several lines, up to 2000 characters; used from the next conversation, before the short dashboard field)"
         }
       }
     }

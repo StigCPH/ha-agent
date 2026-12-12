@@ -1,3 +1,18 @@
+# v0.18.0
+
+- Map on the TV: "vis Louise på et kort" (or several people, or "alle") shows where they are on a dark
+  live map, with address, battery, distance from home and the way they went the last 6 hours. It follows
+  them while it is open.
+- The conversation on the TV: Jarvis moves to the side and the exchanges stand as speech bubbles, newest
+  at the bottom; what he says lights up as he says it. ▲ ▼ on the remote scroll back through it.
+- Earlier conversations: half an hour of quiet starts a new one, and they are kept across restarts.
+  ◀ on the remote, or "vis mine gamle samtaler", shows the five latest as cards; choose with ◀ ▶ and OK,
+  or say "nummer to". Jarvis can read them and open them himself.
+- Longer instructions: Settings → Devices & services → Jarvis → Configure has a multi-line instructions
+  field (up to 2000 characters). The short dashboard field still works and is added after it.
+- Steadier voice through Home Assistant on mobile data: the TV waits a little longer when the network
+  lags, and short pauses between words are kept.
+
 # v0.17.0
 
 - Jarvis on the TV over mobile data: when the phone cannot reach the TV directly (not on the home

@@ -417,3 +417,41 @@ async def test_map_window_finds_a_person_and_follows_her(monkeypatch):
     assert "does not know where" in result["problems"][0]["problem"]
     result = await item.set_windows([{"kind": "map", "name": "alle"}])
     assert item.windows[0]["entities"] == ["person.louise_granby_byriel"]
+
+
+def test_conversations_split_after_half_an_hour_and_get_a_title_and_icon():
+    from custom_components.ha_agent.runtime import chat_summary, remember_in_chats
+
+    chats = remember_in_chats([], "Jarvis, hvor er Louise?", "I Kaunas.", "2026-12-12T09:00:00+00:00", "Stig")
+    chats = remember_in_chats(chats, "Hvor længe har hun været der?", "Siden i går.", "2026-12-12T09:05:00+00:00")
+    chats = remember_in_chats(chats, "Hvor koldt er der i stalden?", "4 grader.", "2026-12-12T10:00:00+00:00")
+    assert [len(c["exchanges"]) for c in chats] == [2, 1]
+    assert chats[0]["exchanges"][0]["who"] == "Stig"
+    first = chat_summary(chats[0])
+    assert (first["title"], first["icon"], first["count"]) == ("Hvor er Louise", "pin", 2)
+    assert chat_summary(chats[1])["icon"] == "temp"
+
+
+def test_earlier_conversation_opens_and_closes_when_something_new_is_said(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    item = make(monkeypatch)
+    now = datetime.now(timezone.utc)
+    old = {"id": "old1", "exchanges": [{"question": "Fortæl om Stargate", "answer": "En ring.",
+                                       "at": (now - timedelta(days=1)).isoformat()}]}
+    current = {"id": "now1", "exchanges": [{"question": "Hej", "answer": "Hej Stig",
+                                           "at": (now - timedelta(minutes=2)).isoformat()}]}
+    runtime = SimpleNamespace(chats=[old, current], exchanges=[], activity={"state": "idle"})
+    monkeypatch.setattr(tv, "_runtime", lambda hass: runtime)
+    snap = item.snapshot(runtime)
+    assert snap["chat"]["id"] == "now1" and [c["id"] for c in snap["chats"]] == ["old1"]
+    item.go("chats")
+    assert item.snapshot(runtime)["chat_picker"] is True
+    result = item.open_chat(1)
+    assert result["conversation_shown"]["title"] == "Fortæl om Stargate"
+    snap = item.snapshot(runtime)
+    assert snap["chat"]["id"] == "old1" and snap["chat"]["old"] and not snap["chat_picker"]
+    later = (datetime.now(timezone.utc) + timedelta(seconds=5)).isoformat()
+    current["exchanges"].append({"question": "Og nu?", "answer": "Nu.", "at": later})
+    assert item.snapshot(runtime)["chat"]["id"] == "now1"
+    assert "error" in item.open_chat(4)

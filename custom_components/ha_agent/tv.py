@@ -37,6 +37,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import pictures, wiki
+from .runtime import CHAT_GAP, chat_summary
 from .const import ACTIVITY_SIGNAL, DOMAIN
 
 TV_SIGNAL = "ha_agent_tv_updated"
@@ -61,6 +62,7 @@ VALUE_ATTRIBUTES = {
     "climate": ("current_temperature", "°C"),
     "water_heater": ("current_temperature", "°C"),
 }
+EARLIER_CHATS = 5
 MAP_HOURS = 6
 MAP_TRAIL = 400
 EVERYONE = ("alle", "familien", "hele familien", "everyone", "all", "family")
@@ -147,6 +149,9 @@ SCREEN_TOOL = {
                    "from home and the way they went the last hours; it follows them while it is open). "
                    "Use one picture, article or gallery window alone. "
                    "go='back' shows what was on screen before, go='home' closes everything. "
+                   "go='chats' shows the user's five earlier conversations as cards to choose from; "
+                   "conversation=N (1 = the newest earlier one, as numbered on the cards) shows that one, "
+                   "conversation=0 goes back to the conversation now. Reading the screen lists them. "
                    "Leave windows and go out to only read what is shown, what was shown before and which "
                    "cameras exist.",
     "parameters": {"type": "object", "properties": {
@@ -164,7 +169,9 @@ SCREEN_TOOL = {
                       "illustrative photo or artwork of the topic (e.g. 'sun plasma', 'tokamak reactor interior'), "
                       "not a diagram. Leave out to use Wikipedia's own picture"},
         }, "required": ["kind", "name"]}, "description": "Max 4, in the order to show them"},
-        "go": {"type": "string", "enum": ["back", "home"],
+        "conversation": {"type": "integer", "description": "Show an earlier conversation on the TV by its number "
+                         "(1-5), or 0 for the conversation now"},
+        "go": {"type": "string", "enum": ["back", "home", "chats"],
                "description": "Instead of windows: back to what was shown before, or home (only you)"},
     }},
 }
@@ -470,8 +477,62 @@ class TvCanvas:
         self.history = [h for h in self.history if [(w["kind"], w["name"]) for w in h] != current]
         self.history = (self.history + [self.windows])[-MAX_HISTORY:]
 
+    # --- Conversations: the one now, and earlier ones the user can open again ---
+
+    def _chats(self):
+        """(the conversation now or None, earlier ones newest first)."""
+        runtime = _runtime(self.hass)
+        chats = list(getattr(runtime, "chats", []) or [])
+        current = None
+        if chats and chats[-1]["exchanges"]:
+            last = dt_util.parse_datetime(str(chats[-1]["exchanges"][-1]["at"]))
+            if last and dt_util.utcnow() - last < CHAT_GAP:
+                current = chats.pop()
+        return current, [c for c in reversed(chats) if c["exchanges"]][:EARLIER_CHATS]
+
+    def show_chats(self, open_list=True):
+        self.chat_picker = open_list
+        async_dispatcher_send(self.hass, TV_SIGNAL)
+        return self.describe()
+
+    def open_chat(self, which):
+        """which: a number on the cards (1-5), 0 for the conversation now, or a conversation id."""
+        current, earlier = self._chats()
+        if which in (0, "current"):
+            self.chat_view = None
+        elif isinstance(which, int) and not isinstance(which, bool) and 1 <= which <= len(earlier):
+            self.chat_view = earlier[which - 1]["id"]
+        elif isinstance(which, str) and any(c["id"] == which for c in earlier):
+            self.chat_view = which
+        else:
+            return {"error": f"There are {len(earlier)} earlier conversations"}
+        self.chat_view_since = dt_util.utcnow().isoformat()
+        self.chat_picker = False
+        self.presentation = None
+        if self.windows:
+            self._remember()
+            self.windows = []
+            self._watch()
+        async_dispatcher_send(self.hass, TV_SIGNAL)
+        return self.describe()
+
+    def _shown_chat(self):
+        """The conversation on the home screen: an opened earlier one, until something new is said."""
+        current, earlier = self._chats()
+        view = getattr(self, "chat_view", None)
+        chosen = next((c for c in earlier if c["id"] == view), None) if view else None
+        if chosen and current and str(current["exchanges"][-1]["at"]) > getattr(self, "chat_view_since", ""):
+            self.chat_view, chosen = None, None
+        return (chosen or current), bool(chosen), earlier
+
     def go(self, where):
         """Back to the screen before, home (only the orb), or to one remembered screen by number."""
+        if getattr(self, "chat_picker", False) and where in ("back", "home"):
+            return self.show_chats(False)
+        if where == "chats":
+            return self.show_chats(True)
+        if isinstance(where, str) and where.startswith("chat:"):
+            return self.open_chat(where[5:])
         if getattr(self, "presentation", None):
             self.presentation = None
             if where in ("back", "home"):
@@ -720,6 +781,11 @@ class TvCanvas:
                                                 "chapters": [c["title"] for c in presentation["chapters"]]},
                 "shown_before": [", ".join(w["name"] for w in h) for h in self.history],
                 "cameras": sorted(groups),
+                "earlier_conversations": [f"{i + 1}. {chat_summary(c)['title']}" for i, c in enumerate(self._chats()[1])],
+                "conversation_shown": (lambda shown: shown[0] and dict(
+                    title=chat_summary(shown[0])["title"], earlier=shown[1],
+                    exchanges=[{k: e.get(k) for k in ("question", "answer")} for e in shown[0]["exchanges"][-6:]]))(self._shown_chat()),
+                "choosing_conversation": getattr(self, "chat_picker", False),
                 "offline_cameras": sorted(n for n, q in groups.items()
                                           if all(self.hass.states.get(e).state == "unavailable" for e in q.values()))}
 
@@ -766,6 +832,10 @@ class TvCanvas:
             result["presentation"]["chapters"] = [{k: v for k, v in c.items() if k != "search"}
                                                   for c in presentation["chapters"]]
         result["active"] = self.active() if getattr(self, "is_exposed", None) else []
+        shown, earlier_open, earlier = self._shown_chat()
+        result["chat"] = shown and dict(chat_summary(shown), old=earlier_open, exchanges=shown["exchanges"])
+        result["chats"] = [chat_summary(c) for c in earlier]
+        result["chat_picker"] = getattr(self, "chat_picker", False)
         result["callers"] = [{k: c[k] for k in ("name", "via", "net")} for c in getattr(self, "callers", {}).values()
                              if time.monotonic() - c["at"] < CALLER_SECONDS]
         now = time.monotonic()
@@ -861,8 +931,9 @@ class TvGoView(HomeAssistantView):
             where = (await request.json())["to"]
         except (ValueError, KeyError, TypeError):
             return web.Response(status=400, text="Expected to")
-        if where not in ("back", "home") and (not isinstance(where, int) or isinstance(where, bool)):
-            return web.Response(status=400, text="to is back, home or a number")
+        chat = isinstance(where, str) and (where == "chats" or where.startswith("chat:"))
+        if where not in ("back", "home") and not chat and (not isinstance(where, int) or isinstance(where, bool)):
+            return web.Response(status=400, text="to is back, home, chats, chat:<id> or a number")
         result = _canvas(hass).go(where)
         return web.Response(status=404 if "error" in result else 200)
 
@@ -1018,7 +1089,9 @@ async def run_screen_tool(hass, arguments):
         arguments = json.loads(arguments or "{}")
     except ValueError:
         return {"error": "Arguments must be JSON"}
-    if isinstance(arguments, dict) and arguments.get("go") in ("back", "home"):
+    if isinstance(arguments, dict) and "conversation" in arguments:
+        return canvas.open_chat(arguments["conversation"])
+    if isinstance(arguments, dict) and arguments.get("go") in ("back", "home", "chats"):
         return canvas.go(arguments["go"])
     if not isinstance(arguments, dict) or "windows" not in arguments:
         return canvas.describe()
