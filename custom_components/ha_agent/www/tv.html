@@ -21,6 +21,13 @@
   #top .who { position: absolute; left: 4vw; top: 2.2vh; font-size: 1.4vh; color: #8fb3c9; }
   #top .who b { color: #5fd4ff; font-weight: 500; margin-right: 1.6vw; }
   #clock { position: absolute; right: 3vw; top: 2.2vh; font-size: 1.4vh; color: #8fb3c9; }
+  /* Who talks through the TV, and how their voice gets here */
+  #callers { position: absolute; right: 20vw; top: 2.2vh; font-size: 1.2vh; color: #6f93a8; white-space: nowrap; }
+  #callers span { margin-left: 2vw; }
+  #callers i { display: inline-block; width: 0.8vh; height: 0.8vh; border-radius: 50%; margin-right: 0.7vw;
+    vertical-align: middle; background: #3ee0a8; box-shadow: 0 0 0.8vh #3ee0a8; }
+  #callers .relay i { background: #ffb547; box-shadow: 0 0 0.8vh #ffb547; }
+  #callers .phone i { background: #5a7a8c; box-shadow: none; }
 
   /* The list of what is going on in the house (music) */
   #rail { position: absolute; right: 2.5vw; top: 10vh; width: 12vw; opacity: 0; transition: opacity 0.6s; z-index: 3; }
@@ -191,7 +198,17 @@
   #switcher .item.on .thumb { border-color: #5fd4ff; box-shadow: 0 0 4vh rgba(95, 212, 255, 0.4); }
   #switcher .name { font-size: 2vh; margin-top: 1.4vh; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #switcher .hint { font-size: 1.8vh; color: #8fb3c9; margin-top: 5vh; }
-  #lost { position: absolute; right: 2vh; bottom: 2vh; font-size: 1.6vh; opacity: 0; transition: opacity 1s; }
+  /* Home Assistant out of reach (restart, wifi): say so, count down to the next try, OK tries now */
+  #lost { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 20; display: none; text-align: center;
+    background: rgba(3, 7, 13, 0.9); padding-top: 36vh; box-sizing: border-box; }
+  #lost.on { display: block; animation: fade 0.6s both; }
+  #lost .kick { font-size: 1.4vh; color: #ffb547; animation: blink 1.6s infinite; }
+  #lost .head { font-size: 4.4vh; font-weight: 300; margin-top: 2vh; }
+  #lost .when { font-size: 2.4vh; color: #8fb3c9; margin-top: 2.4vh; }
+  #lost .bar { width: 30vw; height: 2px; margin: 3vh auto 0; background: rgba(95, 212, 255, 0.15); }
+  #lost .bar div { height: 2px; background: #5fd4ff; width: 0; }
+  #lost .ok { display: inline-block; margin-top: 4vh; padding: 1.4vh 2.4vw; font-size: 1.5vh; color: #5fd4ff;
+    border: 1px solid rgba(95, 212, 255, 0.5); }
 
   @keyframes depth { from { opacity: 0; transform: scale(0.86) translateY(3vh); } to { opacity: 1; transform: none; } }
   @keyframes pop { from { opacity: 0; transform: translateX(2vw); } to { opacity: 1; transform: none; } }
@@ -226,14 +243,17 @@
 </head>
 <body>
 <div id="stage">
-  <div id="top"><div class="who mono"><b>Jarvis</b><span id="topic"></span></div><div id="clock" class="mono"></div></div>
+  <div id="top"><div class="who mono"><b>Jarvis</b><span id="topic"></span></div><div id="callers" class="mono"></div><div id="clock" class="mono"></div></div>
   <div id="recent"></div><div id="windows"></div><div id="present"></div><div id="thoughts"></div>
   <div id="rail"><div class="head mono">Aktivt</div><div class="list"></div></div>
   <div id="bar"><div id="status" class="mono"></div><div id="subtitle"></div>
     <div id="chapters"><div class="line"><div></div></div><div class="names mono"></div></div></div>
   <div id="switcher"><div class="label mono">Åbne ting</div><div class="row"></div>
     <div class="hint">◀ ▶ vælger · OK åbner · tilbage-knappen lukker</div></div><div id="orb"></div></div>
-<div id="lost">Forbinder igen …</div>
+<div id="lost"><div class="kick mono">Ingen forbindelse</div>
+  <div class="head">Forbindelsen til Home Assistant er tabt</div>
+  <div class="when mono"></div><div class="bar"><div></div></div>
+  <div class="ok mono">OK · prøv igen nu</div></div>
 <script>
   const key = new URLSearchParams(location.search).get("key") || "";
   const stage = document.getElementById("stage");
@@ -892,6 +912,63 @@
       .catch(() => { pc.close(); if (call && call.pc === pc) call = null; });
   }
 
+  // Voice relayed through Home Assistant (a phone on mobile data cannot reach the TV directly).
+  const relayed = {};  // sender -> when its next chunk should start
+  let relayOut = null, relayLevel = null, relayHeard = 0;
+  function playRelayed(chunk) {
+    try {
+      audioContext = audioContext || new AudioContext();
+      if (audioContext.state === "suspended") audioContext.resume();
+      if (!relayOut) {
+        relayOut = audioContext.createGain();
+        const analyser = audioContext.createAnalyser();
+        analyser.fftSize = 512;
+        relayOut.connect(analyser);
+        analyser.connect(audioContext.destination);
+        const data = new Uint8Array(analyser.fftSize);
+        relayLevel = () => {
+          analyser.getByteTimeDomainData(data);
+          let sum = 0;
+          for (let i = 0; i < data.length; i++) sum += Math.pow((data[i] - 128) / 128, 2);
+          return Math.min(1, Math.sqrt(sum / data.length) * 4);
+        };
+      }
+      const raw = atob(chunk.p);
+      const count = raw.length >> 1;
+      const buffer = audioContext.createBuffer(1, count, chunk.r);
+      const samples = buffer.getChannelData(0);
+      for (let i = 0; i < count; i++) {
+        let value = raw.charCodeAt(i * 2) | (raw.charCodeAt(i * 2 + 1) << 8);
+        if (value >= 32768) value -= 65536;
+        samples[i] = value / 32768;
+      }
+      const source = audioContext.createBufferSource();
+      source.buffer = buffer;
+      source.connect(relayOut);
+      // A little buffer against the network's hiccups; after a pause, start fresh.
+      const now = audioContext.currentTime;
+      const at = Math.max(now + 0.15, relayed[chunk.s] || 0);
+      source.start(at);
+      relayed[chunk.s] = at + buffer.duration;
+      relayHeard = Date.now();
+      if (card && card.voiceLevel !== relayLevel) card.voiceLevel = relayLevel;
+    } catch (error) { /* one lost chunk is only a short gap */ }
+  }
+  function listenRelayed() {
+    const events = new EventSource(`/api/ha_agent/tv/audio?key=${encodeURIComponent(key)}`);
+    events.onmessage = (message) => playRelayed(JSON.parse(message.data));
+  }
+  setInterval(() => {
+    // Back to the direct voice's meter once the relay has been quiet a while.
+    if (card && relayHeard && Date.now() - relayHeard > 3000 && card.voiceLevel === relayLevel) card.voiceLevel = voiceLevel;
+  }, 1000);
+
+  function drawCallers(callers) {
+    const how = { direct: "tv direkte", relay: "tv via HA", phone: "lyd på telefonen" };
+    document.getElementById("callers").innerHTML = (callers || []).map((c) =>
+      `<span class="${esc(c.via)}"><i></i>${esc(c.name)} · ${how[c.via] || ""}${c.net ? " · " + esc(c.net) : ""}</span>`).join("");
+  }
+
   function onSnapshot(data) {
     lastConversation = data.conversation || { state: "idle", attributes: {} };
     makeCard(lastConversation);
@@ -900,6 +977,7 @@
     drawRecent();
     layout(data.windows || []);
     drawRail(data.active);
+    drawCallers(data.callers);
     takeThoughts(data.thoughts);
     history = data.history || [];
     const plan = data.presentation;
@@ -917,25 +995,65 @@
     const events = new EventSource(`/api/ha_agent/tv/events?key=${encodeURIComponent(key)}`);
     events.onmessage = (message) => {
       lastMessage = Date.now();
-      lost.style.opacity = 0;
+      if (offline) {
+        // Back after a while: Home Assistant may have restarted with a new version, so start over.
+        tryAgain();
+        return;
+      }
       onSnapshot(JSON.parse(message.data));
     };
-    events.onerror = () => { lost.style.opacity = 0.5; };
+    events.onerror = () => { if (!errorSince) errorSince = Date.now(); };
+    events.onopen = () => { errorSince = 0; };
   }
 
-  // A TV left on for days: if nothing arrives for a minute, start over.
-  // Only once Home Assistant answers again, so a restart never leaves the TV on an error page.
+  // Home Assistant out of reach: show it, try again after 10 s, 20 s, 40 s … at most a minute,
+  // and only reload once both the page and Jarvis' card answer, so a half-started Home Assistant
+  // never leaves the TV on the browser's error page.
+  const BACKOFF = [10, 20, 40, 60];
+  let offline = false, errorSince = 0, attempt = 0, nextTry = 0, trying = false;
+  function goOffline() {
+    if (offline) return;
+    offline = true;
+    attempt = 0;
+    nextTry = Date.now() + BACKOFF[0] * 1000;
+    lost.classList.add("on");
+  }
+  function tryAgain() {
+    if (trying) return;
+    trying = true;
+    lost.querySelector(".when").textContent = "Prøver igen …";
+    const ok = (url) => fetch(url, { cache: "no-store" }).then((response) => response.ok);
+    Promise.all([ok(location.href), ok(`/ha_agent/jarvis-card.js?t=${Date.now()}`)])
+      .then((answers) => {
+        if (answers[0] && answers[1]) location.reload();
+        else throw new Error("not yet");
+      })
+      .catch(() => {
+        trying = false;
+        attempt++;
+        nextTry = Date.now() + BACKOFF[Math.min(attempt, BACKOFF.length - 1)] * 1000;
+      });
+  }
   setInterval(() => {
-    if (Date.now() - lastMessage < 60000) return;
-    fetch(location.href, { cache: "no-store" })
-      .then((response) => { if (response.ok) location.reload(); })
-      .catch(() => {});
-  }, 15000);
+    const quiet = Date.now() - lastMessage;
+    if (!offline && ((errorSince && Date.now() - errorSince > 8000) || quiet > 50000)) goOffline();
+    if (!offline || trying) return;
+    const left = Math.max(0, Math.ceil((nextTry - Date.now()) / 1000));
+    const wait = BACKOFF[Math.min(attempt, BACKOFF.length - 1)];
+    lost.querySelector(".when").textContent = `Prøver igen om ${left} sekund${left === 1 ? "" : "er"}`
+      + (attempt ? ` · forsøg ${attempt + 1}` : "");
+    lost.querySelector(".bar div").style.width = `${100 - (left / wait) * 100}%`;
+    if (left === 0) tryAgain();
+  }, 250);
+  document.addEventListener("keydown", (event) => {
+    if (offline && event.keyCode === 13) { event.stopImmediatePropagation(); tryAgain(); }
+  }, true);
   const script = document.createElement("script");
   script.src = `/ha_agent/jarvis-card.js?t=${Date.now()}`;
   script.onload = () => makeCard(lastConversation);
   document.head.appendChild(script);
   connect();
+  listenRelayed();
 </script>
 </body>
 </html>

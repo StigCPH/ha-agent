@@ -46,6 +46,9 @@ MAX_POINTS = 240
 CURVE_HOURS = 6
 NOTE_LENGTH = 400
 HEARTBEAT_SECONDS = 20
+CALLER_SECONDS = 45  # a phone that has not said hello for this long is no longer shown on the TV
+CALLER_VIA = ("direct", "relay", "phone")
+AUDIO_QUEUE = 40  # chunks (~85 ms each) a slow TV may lag behind before chunks are dropped
 KINDS = ("camera", "value", "note", "picture", "article", "gallery", "chat")
 LOOKUP_KINDS = ("picture", "article", "gallery")
 MAX_POINTS_SHOWN = 5
@@ -291,6 +294,8 @@ class TvCanvas:
         self.presentation = None
         self.is_exposed = None
         self.thoughts = []  # what Jarvis is looking up right now, newest last
+        self.callers = {}  # user id -> phone talking through the TV: name, via, net, at
+        self.audio_listeners = set()  # queues of TV pages that play voice relayed through Home Assistant
 
     async def load(self):
         saved = await self._store.async_load() or {}
@@ -513,6 +518,29 @@ class TvCanvas:
 
     # --- Voice on the TV: the phone keeps the conversation and sends Jarvis' voice to the TV page ---
 
+    def caller_seen(self, user_id, name, via, net):
+        """A phone in a TV call said hello: show who it is and how its voice reaches the TV."""
+        callers = getattr(self, "callers", None)
+        if callers is None:
+            callers = self.callers = {}
+        before = callers.get(user_id)
+        now = {"name": _text(name, 30) or "Ukendt", "via": via if via in CALLER_VIA else "phone",
+               "net": _text(net, 20), "at": time.monotonic()}
+        callers[user_id] = now
+        if not before or any(before[k] != now[k] for k in ("name", "via", "net"))                 or time.monotonic() - before["at"] > CALLER_SECONDS:
+            async_dispatcher_send(self.hass, TV_SIGNAL)
+
+    def caller_left(self, user_id):
+        if getattr(self, "callers", {}).pop(user_id, None):
+            async_dispatcher_send(self.hass, TV_SIGNAL)
+
+    def relay_audio(self, sender, rate, pcm):
+        """Voice a phone could not send straight to the TV: pass it on to every TV page."""
+        chunk = json.dumps({"s": sender, "r": rate, "p": pcm})
+        for queue in list(getattr(self, "audio_listeners", ())):
+            if queue.qsize() < AUDIO_QUEUE:
+                queue.put_nowait(chunk)
+
     def listener_joined(self):
         self.listeners += 1
         self.listening.set()
@@ -599,6 +627,8 @@ class TvCanvas:
             result["presentation"]["chapters"] = [{k: v for k, v in c.items() if k != "search"}
                                                   for c in presentation["chapters"]]
         result["active"] = self.active() if getattr(self, "is_exposed", None) else []
+        result["callers"] = [{k: c[k] for k in ("name", "via", "net")} for c in getattr(self, "callers", {}).values()
+                             if time.monotonic() - c["at"] < CALLER_SECONDS]
         now = time.monotonic()
         result["thoughts"] = [{k: t[k] for k in ("id", "kind", "text", "source", "image", "done")}
                               for t in getattr(self, "thoughts", []) if now - t["at"] < THOUGHT_SECONDS]
@@ -698,6 +728,36 @@ class TvGoView(HomeAssistantView):
         return web.Response(status=404 if "error" in result else 200)
 
 
+class TvAudioView(HomeAssistantView):
+    """Relayed voice for the TV page, when a phone cannot reach the TV directly (e.g. on mobile data)."""
+    url = "/api/ha_agent/tv/audio"
+    name = "api:ha_agent:tv:audio"
+    requires_auth = False
+
+    async def get(self, request):
+        hass = request.app["hass"]
+        if not _allowed(hass, request):
+            return web.Response(status=403, text="Wrong or missing key")
+        response = web.StreamResponse(headers={
+            "Content-Type": "text/event-stream", "Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+        await response.prepare(request)
+        queue = asyncio.Queue()
+        canvas = _canvas(hass)
+        canvas.audio_listeners.add(queue)
+        try:
+            while True:
+                try:
+                    chunk = await asyncio.wait_for(queue.get(), HEARTBEAT_SECONDS)
+                    await response.write(f"data: {chunk}\n\n".encode())
+                except asyncio.TimeoutError:
+                    await response.write(b": still here\n\n")
+        except (ConnectionResetError, asyncio.CancelledError):
+            pass
+        finally:
+            canvas.audio_listeners.discard(queue)
+        return response
+
+
 class TvAnswerView(HomeAssistantView):
     url = "/api/ha_agent/tv/answer"
     name = "api:ha_agent:tv:answer"
@@ -755,6 +815,43 @@ async def ws_call(hass, connection, msg):
     connection.send_result(msg["id"], {"sdp": sdp})
 
 
+@websocket_api.websocket_command({
+    vol.Required("type"): "ha_agent/tv/hello",
+    vol.Required("via"): vol.In(CALLER_VIA),
+    vol.Optional("net"): vol.Any(str, None),
+})
+@callback
+def ws_hello(hass, connection, msg):
+    """A phone in a TV call says it is there and how its voice reaches the TV; the TV shows it."""
+    canvas = _canvas(hass)
+    if canvas:
+        user = connection.user
+        canvas.caller_seen(user.id, user.name, msg["via"], msg.get("net") or "")
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command({vol.Required("type"): "ha_agent/tv/hangup"})
+@callback
+def ws_hangup(hass, connection, msg):
+    canvas = _canvas(hass)
+    if canvas:
+        canvas.caller_left(connection.user.id)
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "ha_agent/tv/audio",
+    vol.Required("rate"): vol.All(int, vol.Range(min=8000, max=48000)),
+    vol.Required("pcm"): vol.All(str, vol.Length(max=40000)),
+})
+@callback
+def ws_audio(hass, connection, msg):
+    """One chunk of Jarvis' voice from a phone, relayed to the TV. No answer: it comes ~12 times a second."""
+    canvas = _canvas(hass)
+    if canvas:
+        canvas.relay_audio(connection.user.id[:8], msg["rate"], msg["pcm"])
+
+
 async def async_register(hass, find_exposed, is_exposed=None):
     if _canvas(hass):
         return
@@ -766,8 +863,12 @@ async def async_register(hass, find_exposed, is_exposed=None):
     hass.http.register_view(TvPageView())
     hass.http.register_view(TvEventsView())
     hass.http.register_view(TvAnswerView())
+    hass.http.register_view(TvAudioView())
     hass.http.register_view(TvGoView())
     websocket_api.async_register_command(hass, ws_call)
+    websocket_api.async_register_command(hass, ws_hello)
+    websocket_api.async_register_command(hass, ws_hangup)
+    websocket_api.async_register_command(hass, ws_audio)
 
 
 async def run_screen_tool(hass, arguments):

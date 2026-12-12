@@ -1,3 +1,15 @@
+# v0.17.0
+
+- Jarvis on the TV over mobile data: when the phone cannot reach the TV directly (not on the home
+  wifi, or the wifi drops mid-call), his voice goes to the TV through Home Assistant instead of
+  falling back to the phone's speaker. A little later, but it stays on the TV.
+- Where the voice goes, discreetly: the phone shows "📺 Tv · direkte · wifi", "📺 Tv · via Home
+  Assistant · mobil" or "📱 Jarvis svarer på telefonen"; the TV's top line shows every phone talking
+  through it (name, direct or via HA, wifi or mobile), so several in the family can be told apart.
+- Lost connection on the TV: instead of the browser's error page, a screen that says so, counts down
+  to the next try (10 s, 20 s, 40 s, then every minute) and tries at once on OK. It only reloads once
+  Home Assistant has fully started. The TV app's start page does the same (new app build).
+
 # v0.16.1
 
 - TV: what Jarvis says sits at the bottom with room for the TV's edge; a long sentence grows

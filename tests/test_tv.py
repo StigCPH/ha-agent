@@ -367,3 +367,24 @@ async def test_lookups_become_thought_bubbles_that_finish(monkeypatch):
     plan = tv.tool_thoughts("JarvisPresent", {"chapters": [{"title": "Porten"}, {"title": "SG-1"}]})
     assert plan == [("Planlægger", "Lægger en plan i 2 kapitler: Porten → SG-1", None)]
     assert tv.tool_thoughts("JarvisLogbook", "nonsense") == []
+
+
+@pytest.mark.asyncio
+async def test_callers_are_shown_and_relayed_voice_reaches_tv_pages(monkeypatch):
+    item, hass = canvas(monkeypatch)
+    item.hass, item.windows, item.history, item.pending_call, item.presentation = hass, [], [], None, None
+    item.caller_seen("u1", "Stig", "relay", "mobil")
+    item.caller_seen("u2", "Anna", "nonsense", None)
+    assert item.snapshot(None)["callers"] == [{"name": "Stig", "via": "relay", "net": "mobil"},
+                                              {"name": "Anna", "via": "phone", "net": ""}]
+    item.caller_left("u2")
+    item.callers["u1"]["at"] -= tv.CALLER_SECONDS + 1
+    assert item.snapshot(None)["callers"] == []
+    import asyncio
+    queue = asyncio.Queue()
+    item.audio_listeners = {queue}
+    item.relay_audio("u1", 24000, "AAAA")
+    assert json.loads(queue.get_nowait()) == {"s": "u1", "r": 24000, "p": "AAAA"}
+    for _ in range(tv.AUDIO_QUEUE + 5):
+        item.relay_audio("u1", 24000, "AAAA")
+    assert queue.qsize() == tv.AUDIO_QUEUE

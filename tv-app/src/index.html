@@ -4,33 +4,74 @@
 <meta charset="utf-8">
 <title>Jarvis</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #04070d; color: #e6f6ff; overflow: hidden;
-    font-family: "Segoe UI", Roboto, sans-serif; display: flex; align-items: center; justify-content: center; }
-  .text { font-size: 4vh; letter-spacing: 0.6em; font-weight: 300; opacity: 0.8; }
-  .sub { font-size: 2vh; letter-spacing: 0.2em; opacity: 0.45; margin-top: 2vh; text-align: center; }
+  html, body { margin: 0; height: 100%; background: #03070d; color: #e6f6ff; overflow: hidden;
+    font-family: "Segoe UI", Roboto, sans-serif; text-align: center; }
+  .wrap { padding-top: 34vh; }
+  .mono { font-family: Consolas, monospace; letter-spacing: 0.18em; text-transform: uppercase; }
+  .name { font-size: 4vh; letter-spacing: 0.6em; font-weight: 300; opacity: 0.85; }
+  .kick { font-size: 1.4vh; color: #ffb547; margin-top: 4vh; visibility: hidden; }
+  .head { font-size: 3.4vh; font-weight: 300; margin-top: 1.6vh; }
+  .when { font-size: 2.2vh; color: #8fb3c9; margin-top: 2vh; }
+  .bar { width: 30vw; height: 2px; margin: 3vh auto 0; background: rgba(95, 212, 255, 0.15); visibility: hidden; }
+  .bar div { height: 2px; background: #5fd4ff; width: 0; }
+  .ok { display: inline-block; margin-top: 4vh; padding: 1.4vh 2.4vw; font-size: 1.5vh; color: #5fd4ff;
+    border: 1px solid rgba(95, 212, 255, 0.5); visibility: hidden; }
+  .lost .kick, .lost .bar, .lost .ok { visibility: visible; }
 </style>
 </head>
 <body>
-<div><div class="text">JARVIS</div><div class="sub" id="sub">Forbinder …</div></div>
+<div class="wrap" id="wrap">
+  <div class="name">JARVIS</div>
+  <div class="kick mono">Ingen forbindelse</div>
+  <div class="head" id="head">Forbinder til Home Assistant …</div>
+  <div class="when mono" id="when"></div>
+  <div class="bar"><div id="bar"></div></div>
+  <div class="ok mono">OK · prøv igen nu</div>
+</div>
 <script>
   // Filled in by build.ps1 from the "TV link" sensor; never committed with a real key.
   var CANVAS = "__CANVAS_URL__";
+  // After a failed try: wait 10 s, 20 s, 40 s, then a minute at a time (a restart takes a few minutes).
+  var BACKOFF = [10, 20, 40, 60];
+  var attempt = 0, nextTry = 0, trying = false;
+
   function go() {
-    // Check that Home Assistant answers before leaving, so a TV that starts before the network shows why.
+    // Only leave once Home Assistant answers, so the TV never ends on the browser's error page.
+    trying = true;
+    document.getElementById("when").textContent = attempt ? "Prøver igen …" : "";
     var request = new XMLHttpRequest();
     request.open("GET", CANVAS, true);
     request.timeout = 8000;
     request.onload = function () {
       if (request.status === 200) location.replace(CANVAS);
-      else retry("Home Assistant svarede " + request.status);
+      else failed("Home Assistant svarer ikke endnu (" + request.status + ")");
     };
-    request.onerror = request.ontimeout = function () { retry("Ingen forbindelse til Home Assistant"); };
+    request.onerror = request.ontimeout = function () { failed("Forbindelsen til Home Assistant er tabt"); };
     request.send();
   }
-  function retry(reason) {
-    document.getElementById("sub").textContent = reason + " · prøver igen";
-    setTimeout(go, 5000);
+
+  function failed(reason) {
+    trying = false;
+    document.getElementById("wrap").className = "wrap lost";
+    document.getElementById("head").textContent = reason;
+    nextTry = Date.now() + BACKOFF[Math.min(attempt, BACKOFF.length - 1)] * 1000;
+    attempt++;
   }
+
+  setInterval(function () {
+    if (trying || !attempt) return;
+    var left = Math.max(0, Math.ceil((nextTry - Date.now()) / 1000));
+    var wait = BACKOFF[Math.min(attempt - 1, BACKOFF.length - 1)];
+    document.getElementById("when").textContent = "Prøver igen om " + left + " sekund" + (left === 1 ? "" : "er")
+      + (attempt > 1 ? " · forsøg " + attempt : "");
+    document.getElementById("bar").style.width = (100 - left / wait * 100) + "%";
+    if (left === 0) go();
+  }, 250);
+
+  // OK on the remote tries right away.
+  document.addEventListener("keydown", function (event) {
+    if (event.keyCode === 13 && !trying) go();
+  });
   go();
 </script>
 </body>

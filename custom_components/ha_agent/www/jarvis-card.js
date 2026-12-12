@@ -310,7 +310,16 @@ class JarvisCard extends HTMLElement {
       const tvStarted = Date.now();
       const tv = (live.tv = new RTCPeerConnection());
       this._log("tv_call", null);
-      tv.oniceconnectionstatechange = () => this._log("tv_ice", `${tv.iceConnectionState} ${Date.now() - tvStarted} ms`);
+      tv.oniceconnectionstatechange = () => {
+        this._log("tv_ice", `${tv.iceConnectionState} ${Date.now() - tvStarted} ms`);
+        // Lost the TV mid-call (e.g. wifi gone, now on mobile data): carry on through Home Assistant.
+        clearTimeout(live.tvLost);
+        if (this._live !== live || live.via !== "direct") return;
+        if (tv.iceConnectionState === "failed") this._relayToTv(live);
+        else if (tv.iceConnectionState === "disconnected") {
+          live.tvLost = setTimeout(() => this._live === live && live.via === "direct" && this._relayToTv(live), 3000);
+        }
+      };
       tv.addTrack(track, stream);
       await tv.setLocalDescription(await tv.createOffer());
       await iceGathered(tv);
@@ -324,6 +333,7 @@ class JarvisCard extends HTMLElement {
         app: this.config.tv_app,
       });
       if (this._live !== live) return;
+      live.tvAnswered = true;  // the TV is on Jarvis: if the direct line fails, the voice can go through Home Assistant
       await tv.setRemoteDescription({ type: "answer", sdp: answer.sdp });
       // The TV is only reachable on the home network: give up after a few seconds (e.g. on mobile data).
       for (let i = 0; i < 32 && !["connected", "completed"].includes(tv.iceConnectionState); i++) {
@@ -334,16 +344,81 @@ class JarvisCard extends HTMLElement {
         throw new Error("telefonen kan ikke nå tv'et – er den på hjemmets wifi?");
       }
       live.onTv = true;
+      live.via = "direct";
+      this._hello(live);
       this._log("tv_connected", `${Date.now() - tvStarted} ms`);
     } catch (error) {
       if (this._live !== live) return;
-      live.audio.muted = false; // fall back to the phone's own speaker
       this._log("tv_failed", error.message || String(error));
-      this._flash(`Tv'et svarede ikke (${error.message || error}) – lyden kommer fra telefonen`);
+      if (!live.tvAnswered || !this._relayToTv(live)) {
+        live.audio.muted = false; // fall back to the phone's own speaker
+        live.via = "phone";
+        this._hello(live);
+        this._flash(`Tv'et svarede ikke (${error.message || error}) – lyden kommer fra telefonen`);
+      }
     } finally {
       if (live.tvDone) live.tvDone();
     }
     if (this._live === live) Object.assign(live, { mood: "idle", status: "Hold inde for at tale" });
+    this._render();
+  }
+
+  // The voice to the TV through Home Assistant instead of straight over the home network:
+  // works on mobile data too, a little later. Returns false if it could not start.
+  _relayToTv(live) {
+    if (live.relay) return true;
+    const context = this._audioContext;
+    if (!context || !live.tvStream) return false;
+    try {
+      const RATE = 24000;
+      const source = context.createMediaStreamSource(live.tvStream);
+      const processor = context.createScriptProcessor(4096, 1, 1);
+      const silent = context.createGain();
+      silent.gain.value = 0;  // the processor only runs while connected to the output
+      processor.onaudioprocess = (event) => {
+        if (this._live !== live) return;
+        const input = event.inputBuffer.getChannelData(0);
+        const step = context.sampleRate / RATE;
+        const count = Math.floor(input.length / step);
+        let loudest = 0;
+        const bytes = new Uint8Array(count * 2);
+        const view = new DataView(bytes.buffer);
+        for (let i = 0; i < count; i++) {
+          const value = Math.max(-1, Math.min(1, input[Math.floor(i * step)]));
+          loudest = Math.max(loudest, Math.abs(value));
+          view.setInt16(i * 2, value * 32767, true);
+        }
+        if (loudest < 0.003) return;  // silence: nothing to send
+        let text = "";
+        for (let i = 0; i < bytes.length; i += 4096) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 4096));
+        this._hass.connection.sendMessage({ type: "ha_agent/tv/audio", rate: RATE, pcm: btoa(text) });
+      };
+      source.connect(processor);
+      processor.connect(silent).connect(context.destination);
+      context.resume().catch(() => {});
+      live.relay = { source, processor, silent };
+      live.onTv = true;
+      live.via = "relay";
+      live.audio.muted = true;
+      this._hello(live);
+      this._log("tv_relay", `${context.sampleRate} Hz`);
+      this._render();
+      return true;
+    } catch (error) {
+      this._log("tv_relay_failed", error.message || String(error));
+      return false;
+    }
+  }
+
+  // Tell the TV this phone is there and how its voice gets there; repeated while the call lasts.
+  _hello(live) {
+    if (!this.config.tv || this._live !== live) return;
+    const connection = navigator.connection || {};
+    const net = connection.type === "wifi" ? "wifi" : connection.type === "cellular" ? "mobil" : "";
+    live.net = net;
+    this._hass.callWS({ type: "ha_agent/tv/hello", via: live.via || "phone", net }).catch(() => {});
+    clearTimeout(live.helloTimer);
+    live.helloTimer = setTimeout(() => this._hello(live), 15000);
     this._render();
   }
 
@@ -423,6 +498,7 @@ class JarvisCard extends HTMLElement {
         live.audio.muted = true;
         live.audio.play().catch(() => {});
         live.outLevel = this._meter(stream);
+        live.tvStream = stream;
         this._callTv(live, event.track, stream);
         return;
       }
@@ -520,6 +596,10 @@ class JarvisCard extends HTMLElement {
     if (live.channel) live.channel.close();
     if (live.pc) live.pc.close();
     if (live.tv) live.tv.close();
+    clearTimeout(live.helloTimer);
+    clearTimeout(live.tvLost);
+    if (live.relay) { live.relay.source.disconnect(); live.relay.processor.disconnect(); live.relay.silent.disconnect(); }
+    if (this.config.tv && live.via) this._hass.callWS({ type: "ha_agent/tv/hangup" }).catch(() => {});
     if (live.tvDone) live.tvDone();
     if (live.audio) Object.assign(live.audio, { srcObject: null, muted: false });
     if (live.gain) live.gain.disconnect();
@@ -672,7 +752,9 @@ class JarvisCard extends HTMLElement {
     const notice = this._notice && this._notice.until > Date.now() ? this._notice.text : "";
     const sound = live && live.gain ? (live.boosted ? ` · lyd ×${live.gain.gain.value.toFixed(1)}` : " · lyd ikke forstærket") : "";
     const liveHint = this.config.tv
-      ? (live && live.onTv ? "Hold kuglen inde for at tale · Jarvis svarer på tv'et" : "Forbinder til tv'et …")
+      ? (live && live.via === "phone" ? `📱 Jarvis svarer på telefonen${live.net ? " · " + live.net : ""}`
+        : live && live.onTv ? `📺 Tv · ${live.via === "relay" ? "via Home Assistant" : "direkte"}${live.net ? " · " + live.net : ""} · hold kuglen inde for at tale`
+        : "Forbinder til tv'et …")
       : `Tryk på kuglen for at stoppe${sound}`;
     this._el(".end").style.display = live && this.config.tv ? "block" : "none";
     this._el("ha-card").classList.toggle("live", !!live);
