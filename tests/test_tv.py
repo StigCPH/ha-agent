@@ -344,3 +344,26 @@ def test_active_lists_exposed_media_that_plays(monkeypatch):
     item.hass.states = FakeStates([spotify, hidden, idle])
     item.is_exposed = lambda entity_id: entity_id != "media_player.bad"
     assert item.active() == [{"kind": "media", "app": "Spotify", "where": "Stue", "detail": "Afslappet"}]
+
+
+@pytest.mark.asyncio
+async def test_lookups_become_thought_bubbles_that_finish(monkeypatch):
+    item, hass = canvas(monkeypatch)
+    item.hass, item.windows, item.history, item.pending_call, item.presentation = hass, [], [], None, None
+    hass.data[tv.DOMAIN + "_tv"] = item
+    seen = []
+
+    async def run():
+        seen.append([t["done"] for t in item.snapshot(None)["thoughts"]])
+        return {"ok": True}
+
+    arguments = '{"windows": [{"kind": "article", "name": "Stargate"}, {"kind": "note", "name": "x"}]}'
+    assert await tv.with_thoughts(hass, "JarvisScreen", arguments, run) == {"ok": True}
+    assert seen == [[False]]
+    thought = item.snapshot(None)["thoughts"][0]
+    assert thought["done"] is True and thought["text"] == "Slår Stargate op på Wikipedia"
+    assert await tv.with_thoughts(hass, "HassTurnOn", '{"name": "Stue"}', run) == {"ok": True}
+    assert len(item.snapshot(None)["thoughts"]) == 1
+    plan = tv.tool_thoughts("JarvisPresent", {"chapters": [{"title": "Porten"}, {"title": "SG-1"}]})
+    assert plan == [("Planlægger", "Lægger en plan i 2 kapitler: Porten → SG-1", None)]
+    assert tv.tool_thoughts("JarvisLogbook", "nonsense") == []

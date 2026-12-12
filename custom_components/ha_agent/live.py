@@ -28,7 +28,7 @@ LIVE_LOG_WARN = ("error", "stop", "tv_failed")
 from .auth import AuthenticationError
 from .const import CONF_LIVE_DEPLOYMENT, CONF_PROJECT, CONF_TMDB, DOMAIN
 from .readtools import READ_TOOL_NAMES, READ_TOOLS, run_read_tool
-from .tv import PRESENT_TOOL, SCREEN_TOOL, run_present_tool, run_screen_tool
+from .tv import PRESENT_TOOL, SCREEN_TOOL, run_present_tool, run_screen_tool, with_thoughts
 
 LIVE_SCOPE = "https://cognitiveservices.azure.com/.default"
 # The text shown for what you said; Jarvis himself hears the audio. Newer and better with names,
@@ -236,6 +236,12 @@ async def ws_session(hass, connection, msg):
 })
 @websocket_api.async_response
 async def ws_tool(hass, connection, msg):
+    async def run():
+        return await _run_live_tool(hass, connection, msg)
+    connection.send_result(msg["id"], await with_thoughts(hass, msg["name"], msg["arguments"], run))
+
+
+async def _run_live_tool(hass, connection, msg):
     try:
         api = await _api(hass, _runtime(hass), connection, msg)
     except HomeAssistantError as error:
@@ -243,25 +249,19 @@ async def ws_tool(hass, connection, msg):
     if msg["name"] == ALIAS_TOOL["name"] and api is not None:
         try:
             arguments = json.loads(msg["arguments"] or "{}")
-            result = add_alias(hass, str(arguments["name"]), str(arguments["alias"]))
+            return add_alias(hass, str(arguments["name"]), str(arguments["alias"]))
         except (ValueError, KeyError, TypeError):
-            result = {"error": "JarvisAddAlias needs name and alias"}
-        connection.send_result(msg["id"], result)
-        return
+            return {"error": "JarvisAddAlias needs name and alias"}
     if msg["name"] == SCREEN_TOOL["name"] and api is not None:
-        connection.send_result(msg["id"], await run_screen_tool(hass, msg["arguments"]))
-        return
+        return await run_screen_tool(hass, msg["arguments"])
     if msg["name"] == PRESENT_TOOL["name"] and api is not None:
         tmdb_key = _settings(_runtime(hass)).get(CONF_TMDB) or None
-        connection.send_result(msg["id"], await run_present_tool(hass, msg["arguments"], tmdb_key))
-        return
+        return await run_present_tool(hass, msg["arguments"], tmdb_key)
     if msg["name"] in READ_TOOL_NAMES and api is not None:
-        result = await run_read_tool(
+        return await run_read_tool(
             hass, msg["name"], msg["arguments"], find_exposed,
             lambda entity_id: async_should_expose(hass, conversation.DOMAIN, entity_id))
-        connection.send_result(msg["id"], result)
-        return
-    connection.send_result(msg["id"], await run_tool(api, msg["name"], msg["arguments"]))
+    return await run_tool(api, msg["name"], msg["arguments"])
 
 async def run_tool(api, name, arguments):
     """Run one tool the realtime model asked for, only if Home Assistant's Assist API offers it."""

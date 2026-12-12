@@ -1,3 +1,14 @@
+# v0.16.0
+
+- Thought bubbles on the TV: while Jarvis looks things up (Wikipedia, pictures for a presentation,
+  history, logbook, automations, the house's state, the plan of a presentation), each lookup appears
+  as a bubble around him in the middle, one at a time and 2-3 at once: amber while he works, ✓ and a
+  thumbnail when found. When he is done they are pulled into him and the screen comes back.
+- Presentations follow his voice better: when he stops talking, the TV catches up to the last
+  chapter he reached; a chapter also starts when he says its title; a fact only appears when he
+  says its cue or its value (no more facts he never mentions); the full answer no longer fills the
+  subtitle after he has finished.
+
 # v0.15.0
 
 - A new look on the TV: dark glass, thin cyan lines and corner brackets, a time line at the top

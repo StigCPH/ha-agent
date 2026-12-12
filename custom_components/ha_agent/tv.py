@@ -20,6 +20,7 @@ import json
 from pathlib import Path
 import re
 import secrets
+import time
 import uuid
 
 from aiohttp import web
@@ -138,7 +139,61 @@ PRESENT_TOOL = {
 }
 HOW_TO_PRESENT = ("The plan is on the TV. Now tell it in one go, chapter by chapter in this order. Start each "
                   "chapter with exactly its cue words, and say each fact's cue word when you mention it. "
-                  "About 15 seconds per chapter. Do not read the facts as a list; weave them into what you say.")
+                  "About 15 seconds per chapter. Do not read the facts as a list; weave them into what you say. "
+                  "A fact only appears on the TV when you say its cue or its value, so put only facts you will say.")
+
+
+THOUGHT_SECONDS = 30
+LOOKUP_THOUGHTS = {"article": "Wikipedia", "gallery": "Wikipedia", "picture": "Wikipedia"}
+
+
+def tool_thoughts(name, arguments):
+    """The thought bubbles one tool call gives on the TV: (kind, text, source). Only lookups, not switching things."""
+    if not isinstance(arguments, dict):
+        return []
+    named = _text(arguments.get("name"), 60)
+    if name == "JarvisPresent" and isinstance(arguments.get("chapters"), list):
+        titles = [_text(c.get("title"), 30) for c in arguments["chapters"] if isinstance(c, dict) and c.get("title")]
+        if titles:
+            return [("Planlægger", f"Lægger en plan i {len(titles)} kapitler: " + " → ".join(titles[:5]), None)]
+    if name == "JarvisScreen" and isinstance(arguments.get("windows"), list):
+        found = []
+        for window in arguments["windows"][:4]:
+            if not isinstance(window, dict):
+                continue
+            what = _text(window.get("name"), 60)
+            if window.get("kind") in LOOKUP_THOUGHTS and what:
+                found.append(("Wikipedia", f"Slår {what} op på Wikipedia", "wikipedia.org"))
+            elif window.get("kind") == "camera" and what:
+                found.append(("Kamera", f"Finder kameraet {what}", None))
+            elif window.get("kind") == "value" and what:
+                found.append(("Huset", f"Henter {what}", "Home Assistant"))
+        return found
+    if name == "JarvisHistory" and named:
+        return [("Historik", f"Ser på hvordan {named} har ændret sig", "Home Assistant")]
+    if name == "JarvisLogbook":
+        return [("Logbog", "Læser logbogen" + (f" for {named}" if named else ""), "Home Assistant")]
+    if name == "JarvisAutomations":
+        search = _text(arguments.get("search"), 40)
+        return [("Automationer", "Gennemgår automationerne" + (f" om {search}" if search else ""), "Home Assistant")]
+    if name == "GetLiveContext":
+        return [("Huset", "Tjekker hvordan huset står til lige nu", "Home Assistant")]
+    return []
+
+
+async def with_thoughts(hass, name, arguments, run):
+    """Run one tool call while its thought bubbles are on the TV."""
+    canvas = _canvas(hass)
+    try:
+        asked = json.loads(arguments or "{}")
+    except (TypeError, ValueError):
+        asked = None
+    made = [canvas.think(*t) for t in tool_thoughts(name, asked)] if canvas else []
+    try:
+        return await run()
+    finally:
+        for thought in made:
+            canvas.thought_done(thought)
 
 
 def _text(value, length):
@@ -235,6 +290,7 @@ class TvCanvas:
         self.history = []  # earlier screens, oldest first
         self.presentation = None
         self.is_exposed = None
+        self.thoughts = []  # what Jarvis is looking up right now, newest last
 
     async def load(self):
         saved = await self._store.async_load() or {}
@@ -356,12 +412,31 @@ class TvCanvas:
         return {"presenting": self.presentation["title"],
                 "chapters": [c["title"] for c in self.presentation["chapters"]], "how": HOW_TO_PRESENT}
 
+    def think(self, kind, text, source=None):
+        """A thought bubble on the TV: one thing Jarvis is looking up. Returns it, to finish later."""
+        thought = {"id": uuid.uuid4().hex[:8], "kind": _text(kind, 20), "text": _text(text, 120),
+                   "source": _text(source, 40) or None, "image": None, "done": False, "at": time.monotonic()}
+        self.thoughts = [t for t in getattr(self, "thoughts", []) if time.monotonic() - t["at"] < THOUGHT_SECONDS][-11:] + [thought]
+        async_dispatcher_send(self.hass, TV_SIGNAL)
+        return thought
+
+    def thought_done(self, thought, image=None):
+        thought["done"] = True
+        if image:
+            thought["image"] = image
+        async_dispatcher_send(self.hass, TV_SIGNAL)
+
     async def _find_pictures(self, presentation, tmdb_key):
         async def one(chapter):
             asked = chapter["search"]
             if not asked:
                 return
-            chapter["image"] = await pictures.find(self.hass, asked["search"], asked["source"], tmdb_key)
+            thought = self.think("Billeder", f"Leder efter et billede af {asked['search']}",
+                                 "TMDB" if asked["source"] == "tmdb" and tmdb_key else "Wikimedia")
+            try:
+                chapter["image"] = await pictures.find(self.hass, asked["search"], asked["source"], tmdb_key)
+            finally:
+                self.thought_done(thought, (chapter.get("image") or {}).get("src"))
             chapter["loading"] = False
             if self.presentation is presentation:
                 async_dispatcher_send(self.hass, TV_SIGNAL)
@@ -524,6 +599,9 @@ class TvCanvas:
             result["presentation"]["chapters"] = [{k: v for k, v in c.items() if k != "search"}
                                                   for c in presentation["chapters"]]
         result["active"] = self.active() if getattr(self, "is_exposed", None) else []
+        now = time.monotonic()
+        result["thoughts"] = [{k: t[k] for k in ("id", "kind", "text", "source", "image", "done")}
+                              for t in getattr(self, "thoughts", []) if now - t["at"] < THOUGHT_SECONDS]
         call = self.pending_call
         if call:
             result["call"] = {"id": call["id"], "sdp": call["sdp"]}

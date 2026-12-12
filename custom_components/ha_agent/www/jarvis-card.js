@@ -191,7 +191,7 @@ class JarvisCard extends HTMLElement {
   _fit() {
     // A small card (the TV's corner orb) shows only the orb.
     this._hostHeight = this.getBoundingClientRect().height;
-    this._el("ha-card").classList.toggle("compact", this._hostHeight > 0 && this._hostHeight < 260);
+    this._el("ha-card").classList.toggle("compact", this.hasAttribute("compact") || (this._hostHeight > 0 && this._hostHeight < 260));
     const rect = this._canvas.getBoundingClientRect();
     const ratio = window.devicePixelRatio || 1;
     this._canvas.width = Math.max(1, rect.width * ratio);

@@ -197,6 +197,27 @@
   @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
   @keyframes scan { 0% { top: -20%; } 100% { top: 110%; } }
   @keyframes kb { from { transform: scale(1); } to { transform: scale(1.1); } }
+  /* Thought bubbles: what Jarvis looks up, around him in the middle */
+  #thoughts { position: absolute; top: 0; right: 0; bottom: 0; left: 0; pointer-events: none; z-index: 4; }
+  #stage.pondering #orb { top: 28vh; right: auto; bottom: auto; left: calc(50vw - 18vh); width: 36vh; height: 36vh; }
+  #windows, #present { transition: opacity 0.8s, filter 0.8s; }
+  #stage.pondering #windows, #stage.pondering #present, #stage.pondering #rail { opacity: 0.1; filter: blur(4px); }
+  .thought { position: absolute; width: 26vw; box-sizing: border-box; padding: 2vh 1.4vw 1.8vh; opacity: 0;
+    background: rgba(8, 22, 36, 0.82); border: 1px solid rgba(95, 212, 255, 0.35); box-shadow: 0 0 4vh rgba(95, 212, 255, 0.08);
+    transition: opacity 0.7s, transform 0.8s cubic-bezier(0.2, 0.8, 0.2, 1), border-color 0.5s, box-shadow 0.5s, filter 0.7s; }
+  .thought.working { border-color: #ffb547; box-shadow: 0 0 3vh rgba(255, 181, 71, 0.18); }
+  .thought .kick { font-size: 1.25vh; color: #5fd4ff; overflow: hidden; }
+  .thought .kick b { float: right; font-weight: 400; }
+  .thought .dots i { display: inline-block; width: 0.6vh; height: 0.6vh; margin-left: 0.5vh; border-radius: 50%;
+    background: #ffb547; animation: blink 1s infinite; }
+  .thought .dots i:nth-child(2) { animation-delay: 0.15s; } .thought .dots i:nth-child(3) { animation-delay: 0.3s; }
+  .thought .txt { font-size: 2.6vh; line-height: 1.28; margin-top: 1vh; }
+  .thought .thumb { height: 7.5vh; margin-top: 1.2vh; background-size: cover; background-position: center;
+    border: 1px solid rgba(95, 212, 255, 0.3); animation: fade 0.6s both; }
+  .thought .src { font-size: 1.15vh; color: #6f93a8; margin-top: 1vh; }
+  .thought .c { width: 1.6vh; height: 1.6vh; }
+  .tline { position: absolute; height: 0; border-top: 1px dashed rgba(95, 212, 255, 0.6); transform-origin: 0 0;
+    opacity: 0; transition: opacity 0.6s; }
   @keyframes growx { from { transform: scaleX(0); } to { transform: scaleX(1); } }
   @keyframes eq { 0%, 100% { transform: scaleY(0.25); } 50% { transform: scaleY(1); } }
   @keyframes blink { 50% { opacity: 0.3; } }
@@ -205,7 +226,7 @@
 <body>
 <div id="stage">
   <div id="top"><div class="who mono"><b>Jarvis</b><span id="topic"></span></div><div id="clock" class="mono"></div></div>
-  <div id="recent"></div><div id="windows"></div><div id="present"></div>
+  <div id="recent"></div><div id="windows"></div><div id="present"></div><div id="thoughts"></div>
   <div id="rail"><div class="head mono">Aktivt</div><div class="list"></div></div>
   <div id="bar"><div id="status" class="mono"></div><div id="subtitle"></div>
     <div id="chapters"><div class="line"><div></div></div><div class="names mono"></div></div></div>
@@ -414,6 +435,7 @@
     status.textContent = STATUS[live] || STATUS.idle;
     status.className = `mono ${live}`;
     if (pres && live === "speaking") return;  // follow() shows the sentence his voice is at
+    if (pres && live === "idle") { document.getElementById("subtitle").textContent = ""; return; }
     const said = live === "listening" || live === "thinking" ? attributes.question : attributes.answer;
     document.getElementById("subtitle").textContent = said ? (live === "listening" ? `“${said}”` : said) : "";
   }
@@ -493,7 +515,7 @@
     document.querySelector("#chapters .line div").style.width = `${((pres.current + 1) / pres.plan.chapters.length) * 100}%`;
   }
 
-  function showChapter(index) {
+  function showChapter(index, from) {
     const chapters = pres.plan.chapters;
     index = Math.max(0, Math.min(chapters.length - 1, index));
     const old = pres.scene;
@@ -506,7 +528,7 @@
     pres.scene = sceneFor(chapters[index], index, chapters.length);
     pres.shownAt = Date.now();
     pres.factsOn = [];
-    pres.chapterFrom = pres.spokenNorm.length;
+    pres.chapterFrom = from === undefined ? pres.spokenNorm.length : from;
     presentArea.appendChild(pres.scene);
     document.getElementById("topic").textContent = pres.plan.title;
     drawChapters();
@@ -574,7 +596,11 @@
     }
     const now = Date.now();
     const speaking = (attributes.live || conversation.state) === "speaking";
-    if (speaking) pres.spoken = Math.min(pres.heard.length, pres.spoken + (now - pres.tick) / 1000 * SPEECH_RATE);
+    if (speaking) pres.lastSpoke = now;
+    // He has stopped talking: all he said is said, even if the estimate lagged behind his voice.
+    const finished = !speaking && pres.lastSpoke && now - pres.lastSpoke > 2500;
+    if (finished) pres.spoken = pres.heard.length;
+    else if (speaking) pres.spoken = Math.min(pres.heard.length, pres.spoken + (now - pres.tick) / 1000 * SPEECH_RATE);
     pres.tick = now;
     pres.spokenNorm = norm(pres.heard.slice(0, Math.floor(pres.spoken)));
     if (speaking) {
@@ -591,24 +617,147 @@
     const chapters = pres.plan.chapters;
     let next = -1, at = Infinity;
     for (let i = pres.current + 1; i < chapters.length; i++) {
-      const cue = cueOf(chapters[i].cue);
-      const found = cue.trim() ? pres.spokenNorm.indexOf(cue, pres.searchFrom) : -1;
-      if (found >= 0 && found < at) { next = i; at = found; }
+      // Its cue words, or else its title (he often says the title in his own words around it).
+      let found = -1;
+      [cueOf(chapters[i].cue), norm(chapters[i].title)].forEach(words => {
+        const f = words.trim() ? pres.spokenNorm.indexOf(words, pres.searchFrom) : -1;
+        if (f >= 0 && (found < 0 || f < found)) found = f;
+      });
+      if (found < 0) continue;
+      // While he talks: the first chapter he reached. When he is done: the last one he reached.
+      if (finished ? true : found < at) { next = i; at = found; }
+      if (finished) pres.searchFrom = found + 1;
     }
     if (next >= 0) {
       pres.searchFrom = at + 1;
-      showChapter(next);
-      return;
+      showChapter(next, at);
+      if (!finished) return;
     }
     // A fact's cue said, or its time come while Jarvis talks in this chapter: show it.
     const facts = chapters[pres.current].facts || [];
     facts.forEach((fact, i) => {
-      const cue = cueOf(fact.cue);
-      if (cue.trim() && pres.spokenNorm.indexOf(cue, pres.chapterFrom) >= 0) showFact(i);
-      else if (speaking && now - pres.shownAt > 5000 + i * 3500) showFact(i);
+      // Only what he actually says: its cue or its value.
+      const said = [cueOf(fact.cue), norm(fact.value)].some(words =>
+        words.trim().length > 1 && pres.spokenNorm.indexOf(words, pres.chapterFrom) >= 0);
+      if (said) showFact(i);
     });
   }
   setInterval(() => follow(lastConversation), 250);
+
+  // Thought bubbles: each lookup Jarvis makes, one at a time around him, 2-3 at once.
+  const thoughtArea = document.getElementById("thoughts");
+  const SLOTS = [[6, 11], [68, 34], [7, 53], [67, 10], [5, 32], [68, 54]];  // vw, vh: left and right of him
+  let thoughtsKnown = null;  // id -> thought; null until the first snapshot (old thoughts are not replayed)
+  let thoughtQueue = [], thoughtsShown = [], nextSlot = 0, lastReveal = 0, pondering = false, ponderedSince = 0;
+
+  function takeThoughts(list) {
+    list = list || [];
+    const first = thoughtsKnown === null;
+    if (first) thoughtsKnown = {};
+    list.forEach((t) => {
+      const known = thoughtsKnown[t.id];
+      if (!known) {
+        thoughtsKnown[t.id] = t;
+        if (!first || !t.done) thoughtQueue.push(t.id);
+        return;
+      }
+      known.done = t.done;
+      known.image = t.image;
+    });
+    thoughtsShown.forEach(drawThought);
+  }
+
+  function thoughtHtml(t) {
+    const state = t.done ? "✓" : `<span class="dots"><i></i><i></i><i></i></span>`;
+    return `<div class="kick mono">${esc(t.kind)}<b>${state}</b></div><div class="txt">${esc(t.text)}</div>`
+      + (t.image ? `<div class="thumb" style="background-image:url('${esc(t.image)}')"></div>` : "")
+      + (t.source ? `<div class="src mono">${esc(t.source)}</div>` : "") + CORNERS;
+  }
+
+  function drawThought(shown) {
+    const t = thoughtsKnown[shown.id];
+    const key = `${t.done}|${t.image}`;
+    if (shown.key === key) return;
+    shown.key = key;
+    if (t.done && !shown.doneAt) shown.doneAt = Date.now();
+    shown.el.innerHTML = thoughtHtml(t);
+    shown.el.classList.toggle("working", !t.done);
+  }
+
+  function revealThought(id) {
+    const slot = SLOTS[nextSlot++ % SLOTS.length];
+    const w = window.innerWidth / 100, h = window.innerHeight / 100;
+    const el = document.createElement("div");
+    el.className = "thought";
+    el.style.left = `${slot[0]}vw`;
+    el.style.top = `${slot[1]}vh`;
+    // A dashed line from Jarvis to the bubble's near edge.
+    const cx = 50 * w, cy = 46 * h, left = slot[0] < 50;
+    const ex = (left ? slot[0] + 26 : slot[0]) * w, ey = (slot[1] + 6) * h;
+    const angle = Math.atan2(ey - cy, ex - cx), r = 19 * h;
+    const line = document.createElement("div");
+    line.className = "tline";
+    line.style.left = `${cx + Math.cos(angle) * r}px`;
+    line.style.top = `${cy + Math.sin(angle) * r}px`;
+    line.style.width = `${Math.max(0, Math.sqrt((ex - cx) * (ex - cx) + (ey - cy) * (ey - cy)) - r)}px`;
+    line.style.transform = `rotate(${angle}rad)`;
+    const toward = `translate(${(cx - ex) * 0.4}px, ${(cy - ey) * 0.4}px) scale(0.75)`;
+    el.style.transform = toward;
+    el.style.filter = "blur(8px)";
+    thoughtArea.appendChild(line);
+    thoughtArea.appendChild(el);
+    const shown = { id: id, el: el, line: line, at: Date.now(), dx: cx - ex, dy: cy - ey };
+    drawThought(shown);
+    thoughtsShown.push(shown);
+    setTimeout(() => {
+      el.style.opacity = 1; el.style.transform = "none"; el.style.filter = "none"; line.style.opacity = 1;
+    }, 40);
+  }
+
+  function retireThought(shown, gather) {
+    thoughtsShown.splice(thoughtsShown.indexOf(shown), 1);
+    shown.el.style.opacity = 0;
+    shown.el.style.filter = "blur(6px)";
+    // The last ones are pulled into Jarvis; older ones just fade.
+    shown.el.style.transform = gather ? `translate(${shown.dx}px, ${shown.dy}px) scale(0.2)` : "scale(0.94)";
+    shown.line.style.opacity = 0;
+    setTimeout(() => { shown.el.remove(); shown.line.remove(); }, 900);
+  }
+
+  function setPondering(on) {
+    if (on === pondering) return;
+    pondering = on;
+    ponderedSince = Date.now();
+    // Jarvis in the middle is only his orb, not his whole home screen.
+    if (card) { if (on) card.setAttribute("compact", ""); else card.removeAttribute("compact"); }
+    stage.classList.toggle("pondering", on);
+    busy();
+    if (!on && pres && pres.scene) {
+      // The chapter on screen builds itself in again now that it can be seen.
+      pres.scene.style.animation = "none";
+      void pres.scene.offsetWidth;
+      pres.scene.style.animation = "";
+    }
+  }
+
+  setInterval(() => {
+    const now = Date.now();
+    if (thoughtQueue.length && now - lastReveal > 700) {
+      lastReveal = now;
+      revealThought(thoughtQueue.shift());
+      setPondering(true);
+    }
+    while (thoughtsShown.length > 3) retireThought(thoughtsShown[0], false);
+    // Long enough: during a presentation the chapters wait at most 5 s, otherwise 12 s.
+    const tooLong = pondering && now - ponderedSince > (pres ? 5000 : 12000);
+    if (tooLong) thoughtQueue = [];
+    const finished = thoughtsShown.filter((s) => tooLong || (s.doneAt && now - s.doneAt > 1800 && now - s.at > 2500));
+    const last = !thoughtQueue.length && finished.length === thoughtsShown.length;
+    finished.forEach((s) => retireThought(s, last));
+    if (pondering && !thoughtsShown.length && !thoughtQueue.length) setTimeout(() => {
+      if (!thoughtsShown.length && !thoughtQueue.length) setPondering(false);
+    }, 500);
+  }, 250);
 
   // The remote: ◀ ▶ shows what was on screen before, OK opens it, Back goes back.
   let history = [];
@@ -650,7 +799,7 @@
     busy();
   }
   function busy() {
-    stage.classList.toggle("busy", open.size > 0 || !!pres || switcher.classList.contains("open"));
+    stage.classList.toggle("busy", open.size > 0 || !!pres || switcher.classList.contains("open") || pondering);
   }
   document.addEventListener("keydown", (event) => {
     const code = event.keyCode;
@@ -750,6 +899,7 @@
     drawRecent();
     layout(data.windows || []);
     drawRail(data.active);
+    takeThoughts(data.thoughts);
     history = data.history || [];
     const plan = data.presentation;
     if (!plan && pres) endPresentation();
