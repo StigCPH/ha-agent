@@ -93,6 +93,28 @@
   .value .number small { font-size: 0.35em; color: #8fb3c9; margin-left: 0.2em; }
   .value svg { position: absolute; left: 3%; right: 3%; bottom: 8%; width: 94%; height: 32%; overflow: visible; }
   .value .range { position: absolute; right: 3%; bottom: 2%; font-size: 1.5vh; color: #8fb3c9; }
+  /* Map: where people are, live */
+  .map .tiles, .map .trails, .map .pins { position: absolute; top: 0; left: 0; }
+  .map .tiles { right: 0; bottom: 0; background: #0d1620; }
+  .map .tiles img { position: absolute; width: 256px; height: 256px; object-fit: fill; opacity: 0.9;
+    -webkit-filter: invert(1) hue-rotate(185deg) brightness(0.85) contrast(0.9) saturate(0.5);
+    filter: invert(1) hue-rotate(185deg) brightness(0.85) contrast(0.9) saturate(0.5); }
+  .map .trails { overflow: visible; pointer-events: none; }
+  .map .pin { position: absolute; width: 0; height: 0; transition: left 1.2s ease, top 1.2s ease; }
+  .map .pin .ring { position: absolute; border-radius: 50%; border: 1px solid; opacity: 0.5; }
+  .map .pin .dot { position: absolute; left: -0.9vh; top: -0.9vh; width: 1.8vh; height: 1.8vh; border-radius: 50%;
+    border: 0.3vh solid #03070d; box-sizing: border-box; animation: pinpulse 2s infinite; }
+  .map .pin .who { position: absolute; left: 1.6vh; top: -1.3vh; font-size: 1.6vh; white-space: nowrap;
+    padding: 0.3vh 0.8vh; background: rgba(3, 7, 13, 0.75); }
+  .map .home { position: absolute; width: 1.2vh; height: 1.2vh; margin: -0.6vh 0 0 -0.6vh; border: 2px solid #e6f6ff;
+    transform: rotate(45deg); opacity: 0.7; }
+  .map .info { position: absolute; left: 2vh; bottom: 2vh; z-index: 2; }
+  .map .info .p { background: rgba(3, 7, 13, 0.8); padding: 1vh 1.4vh; margin-top: 0.8vh; border-left: 3px solid; }
+  .map .info .n { font-size: 2.2vh; } .map .info .a { font-size: 1.6vh; color: #c4dbe8; margin-top: 0.3vh; }
+  .map .info .m { font-size: 1.2vh; color: #8fb3c9; margin-top: 0.5vh; }
+  .window.back .map-info, .window.back .info, .window.back .who { display: none; }
+  .map .credit { position: absolute; right: 1vh; bottom: 0.6vh; font-size: 0.9vh; color: #8fb3c9; opacity: 0.7; }
+  @keyframes pinpulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(95, 212, 255, 0.5); } 50% { box-shadow: 0 0 0 1.2vh rgba(95, 212, 255, 0); } }
   .note .text, .chat .msgs { position: absolute; top: 7vh; right: 3vw; bottom: 3vh; left: 3vw; }
   .note .text { font-size: 3.2vh; line-height: 1.45; font-weight: 300; white-space: pre-wrap; overflow: hidden; }
   .pic { display: flex; height: 100%; }
@@ -345,6 +367,107 @@
     };
   }
 
+  // --- Map: dark map tiles, a pin per person that follows them, and where they went the last hours ---
+  const TILE = 256;
+  const PIN_COLORS = ["#5fd4ff", "#ffb547", "#7dff9b", "#ff7ab8"];
+  function mercator(lat, lon, zoom) {
+    const size = TILE * Math.pow(2, zoom);
+    const sin = Math.sin(lat * Math.PI / 180);
+    return [(lon + 180) / 360 * size, (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * size];
+  }
+  function ago(seconds) {
+    const minutes = Math.round((Date.now() / 1000 - seconds) / 60);
+    if (minutes < 1) return "lige nu";
+    if (minutes < 60) return `for ${minutes} min siden`;
+    const hours = Math.round(minutes / 60);
+    return hours < 24 ? `for ${hours} t siden` : `for ${Math.round(hours / 24)} d siden`;
+  }
+  function mapWindow(entry) {
+    entry.body.insertAdjacentHTML("afterbegin", `<div class="tiles"></div><svg class="trails"></svg><div class="pins"></div>
+      <div class="info"></div><div class="credit mono">© OpenStreetMap</div>`);
+    const tiles = entry.body.querySelector(".tiles");
+    let view = null;
+    function fit(people, width, height) {
+      // The closest zoom where everyone (and the way they went) fits in the middle of the window.
+      const points = [];
+      people.forEach((p) => {
+        points.push([p.lat, p.lon]);
+        (p.trail || []).slice(-120).forEach((t) => points.push([t[1], t[2]]));
+      });
+      const single = people.length === 1 ? Math.min(16, (people[0].accuracy || 0) > 400 ? 13 : 15) : 16;
+      for (let zoom = single; zoom >= 2; zoom--) {
+        const xy = points.map((p) => mercator(p[0], p[1], zoom));
+        const xs = xy.map((p) => p[0]), ys = xy.map((p) => p[1]);
+        const minX = Math.min.apply(null, xs), maxX = Math.max.apply(null, xs);
+        const minY = Math.min.apply(null, ys), maxY = Math.max.apply(null, ys);
+        if (maxX - minX <= width * 0.6 && maxY - minY <= height * 0.55 || zoom === 2) {
+          // Leave room at the bottom left for the names.
+          return { zoom, width, height, x0: Math.round((minX + maxX) / 2 - width * 0.55),
+                   y0: Math.round((minY + maxY) / 2 - height * 0.45) };
+        }
+      }
+    }
+    function inside(people) {
+      return people.every((p) => {
+        const xy = mercator(p.lat, p.lon, view.zoom);
+        const x = xy[0] - view.x0, y = xy[1] - view.y0;
+        return x > view.width * 0.12 && x < view.width * 0.88 && y > view.height * 0.12 && y < view.height * 0.85;
+      });
+    }
+    function drawTiles() {
+      const count = Math.pow(2, view.zoom);
+      let html = "";
+      for (let ty = Math.floor(view.y0 / TILE); ty <= Math.floor((view.y0 + view.height) / TILE); ty++) {
+        if (ty < 0 || ty >= count) continue;
+        for (let tx = Math.floor(view.x0 / TILE); tx <= Math.floor((view.x0 + view.width) / TILE); tx++) {
+          const x = ((tx % count) + count) % count;
+          html += `<img src="https://tile.openstreetmap.org/${view.zoom}/${x}/${ty}.png"
+            style="left:${tx * TILE - view.x0}px;top:${ty * TILE - view.y0}px">`;
+        }
+      }
+      tiles.innerHTML = html;
+    }
+    function draw() {
+      const win = entry.win;
+      const people = win.people || [];
+      const width = entry.body.offsetWidth, height = entry.body.offsetHeight;
+      if (!people.length || !width || !height) return;
+      if (!view || view.width !== width || view.height !== height || !inside(people)) {
+        view = fit(people, width, height);
+        drawTiles();
+      }
+      const at = (lat, lon) => { const xy = mercator(lat, lon, view.zoom); return [xy[0] - view.x0, xy[1] - view.y0]; };
+      const svg = entry.body.querySelector(".trails");
+      svg.setAttribute("width", width);
+      svg.setAttribute("height", height);
+      svg.innerHTML = people.map((p, i) => {
+        const line = (p.trail || []).map((t) => at(t[1], t[2]).map(Math.round).join(",")).concat([at(p.lat, p.lon).join(",")]);
+        return line.length > 1 ? `<polyline points="${line.join(" ")}" fill="none" stroke="${PIN_COLORS[i % 4]}"
+          stroke-width="3" stroke-opacity="0.55" stroke-linejoin="round" stroke-dasharray="2 6" stroke-linecap="round"/>` : "";
+      }).join("");
+      const metersPerPixel = (lat) => 156543.03 * Math.cos(lat * Math.PI / 180) / Math.pow(2, view.zoom);
+      const home = win.home ? at(win.home[0], win.home[1]) : null;
+      entry.body.querySelector(".pins").innerHTML = (home ? `<div class="home" style="left:${home[0]}px;top:${home[1]}px"></div>` : "")
+        + people.map((p, i) => {
+          const xy = at(p.lat, p.lon), color = PIN_COLORS[i % 4];
+          const ring = Math.min(300, (p.accuracy || 0) / metersPerPixel(p.lat));
+          return `<div class="pin" style="left:${xy[0]}px;top:${xy[1]}px">
+            ${ring > 12 ? `<div class="ring" style="left:${-ring}px;top:${-ring}px;width:${ring * 2}px;height:${ring * 2}px;border-color:${color};background:${color}22"></div>` : ""}
+            <div class="dot" style="background:${color}"></div><div class="who mono" style="color:${color}">${esc(p.name)}</div></div>`;
+        }).join("");
+      entry.body.querySelector(".info").innerHTML = people.map((p, i) => {
+        const facts = [p.where, p.km_from_home != null && p.where !== "Hjemme" ? `${fmt(p.km_from_home)} km hjemmefra` : "",
+          p.battery ? `batteri ${esc(p.battery)} %` : "", ago(p.updated)].filter(Boolean);
+        return `<div class="p" style="border-color:${PIN_COLORS[i % 4]}"><div class="n">${esc(p.name)}</div>
+          ${p.address ? `<div class="a">${esc(p.address)}</div>` : ""}<div class="m mono">${esc(facts.join(" · "))}</div></div>`;
+      }).join("");
+    }
+    entry.update = () => draw();
+    // The window changes size when others open; and "for 3 min siden" has to keep counting.
+    entry.poll = setInterval(draw, 3000);
+    entry.stop = () => clearInterval(entry.poll);
+  }
+
   function noteWindow(entry) {
     entry.body.insertAdjacentHTML("afterbegin", `<div class="text"></div>`);
     entry.update = (win) => { entry.body.querySelector(".text").textContent = win.text || ""; };
@@ -407,7 +530,7 @@
     const hasOwnTitle = ["picture", "article", "gallery"].indexOf(win.kind) >= 0;
     if (hasOwnTitle) box.querySelector(".title").style.display = "none";
     ({ camera: cameraWindow, value: valueWindow, note: noteWindow, picture: pictureWindow,
-       article: articleWindow, gallery: galleryWindow, chat: chatWindow }[win.kind] || noteWindow)(entry);
+       article: articleWindow, gallery: galleryWindow, chat: chatWindow, map: mapWindow }[win.kind] || noteWindow)(entry);
     return entry;
   }
 
@@ -914,7 +1037,7 @@
 
   // Voice relayed through Home Assistant (a phone on mobile data cannot reach the TV directly).
   const relayed = {};  // sender -> when its next chunk should start
-  let relayOut = null, relayLevel = null, relayHeard = 0;
+  let relayOut = null, relayLevel = null, relayHeard = 0, relayDelay = 0.3;
   function playRelayed(chunk) {
     try {
       audioContext = audioContext || new AudioContext();
@@ -946,8 +1069,12 @@
       source.buffer = buffer;
       source.connect(relayOut);
       // A little buffer against the network's hiccups; after a pause, start fresh.
+      // If a chunk arrives after the previous one finished while he is still talking, the network fell
+      // behind: wait a little more from then on (up to 0.8 s) so the voice stops breaking up.
       const now = audioContext.currentTime;
-      const at = Math.max(now + 0.15, relayed[chunk.s] || 0);
+      const behind = relayed[chunk.s] || 0;
+      if (behind && behind < now && Date.now() - relayHeard < 1500) relayDelay = Math.min(0.8, relayDelay + 0.1);
+      const at = Math.max(now + relayDelay, behind);
       source.start(at);
       relayed[chunk.s] = at + buffer.duration;
       relayHeard = Date.now();

@@ -16,6 +16,7 @@ to Assist, so the key never grants more than watching this canvas.
 
 import asyncio
 from datetime import timedelta
+import math
 import json
 from pathlib import Path
 import re
@@ -29,6 +30,7 @@ import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.storage import Store
@@ -49,7 +51,7 @@ HEARTBEAT_SECONDS = 20
 CALLER_SECONDS = 45  # a phone that has not said hello for this long is no longer shown on the TV
 CALLER_VIA = ("direct", "relay", "phone")
 AUDIO_QUEUE = 40  # chunks (~85 ms each) a slow TV may lag behind before chunks are dropped
-KINDS = ("camera", "value", "note", "picture", "article", "gallery", "chat")
+KINDS = ("camera", "value", "note", "picture", "article", "gallery", "chat", "map")
 LOOKUP_KINDS = ("picture", "article", "gallery")
 MAX_POINTS_SHOWN = 5
 MAX_HISTORY = 6
@@ -59,8 +61,76 @@ VALUE_ATTRIBUTES = {
     "climate": ("current_temperature", "°C"),
     "water_heater": ("current_temperature", "°C"),
 }
+MAP_HOURS = 6
+MAP_TRAIL = 400
+EVERYONE = ("alle", "familien", "hele familien", "everyone", "all", "family")
 CAMERA_SUFFIX = re.compile(r"\s*\b(hd|sd)?\s*stream$", re.IGNORECASE)
 PAGE = Path(__file__).parent / "www" / "tv.html"
+
+def _position(state):
+    """(latitude, longitude) of a person, tracker or zone, or None when it has none."""
+    if state is None:
+        return None
+    lat, lon = state.attributes.get("latitude"), state.attributes.get("longitude")
+    if isinstance(lat, (int, float)) and isinstance(lon, (int, float)):
+        return float(lat), float(lon)
+    return None
+
+
+def distance_km(a, b):
+    lat1, lon1, lat2, lon2 = map(math.radians, (a[0], a[1], b[0], b[1]))
+    h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+    return 6371 * 2 * math.asin(math.sqrt(h))
+
+
+def find_people(hass, name):
+    """Persons (or trackers) for a map: by name, several with commas or 'og', or 'alle'."""
+    persons = list(hass.states.async_all("person"))
+    wanted = [w.strip().casefold() for w in re.split(r",|&|\bog\b|\band\b", name) if w.strip()]
+    if any(w in EVERYONE for w in wanted):
+        found = [s.entity_id for s in persons if _position(s)]
+        if not found:
+            return None, {"problem": "Nobody in the family shares a position with Home Assistant"}
+        return found, None
+    found = []
+    for want in wanted:
+        hits = []
+        for pool in (persons, list(hass.states.async_all("device_tracker"))):
+            hits = [s for s in pool if want == s.entity_id or want in s.name.casefold()]
+            whole = [s for s in hits if want in s.name.casefold().split() or want == s.name.casefold()]
+            hits = whole or hits
+            if hits:
+                break
+        if len(hits) != 1:
+            return None, {"problem": "Several match" if hits else "No person or tracker by that name",
+                          "candidates": [s.name for s in (hits or persons)][:8]}
+        if not _position(hits[0]):
+            return None, {"problem": f"Home Assistant does not know where {hits[0].name} is right now "
+                                     "(no phone sharing a position)"}
+        if hits[0].entity_id not in found:
+            found.append(hits[0].entity_id)
+    return found, None
+
+
+def device_extras(hass, entity_id):
+    """The address and battery sensors of the phone behind a person or tracker, when there are any."""
+    extras = {"address": None, "battery": None}
+    try:
+        state = hass.states.get(entity_id)
+        source = state.attributes.get("source") or entity_id
+        registry = er.async_get(hass)
+        entry = registry.async_get(source)
+        if not entry or not entry.device_id:
+            return extras
+        for sibling in er.async_entries_for_device(registry, entry.device_id):
+            if sibling.entity_id.endswith("geocoded_location"):
+                extras["address"] = sibling.entity_id
+            elif sibling.entity_id.startswith("sensor.") and sibling.entity_id.endswith("battery_level"):
+                extras["battery"] = sibling.entity_id
+    except Exception:  # noqa: BLE001 - the map works without them
+        pass
+    return extras
+
 
 SCREEN_TOOL = {
     "type": "function", "name": "JarvisScreen",
@@ -72,7 +142,10 @@ SCREEN_TOOL = {
                    "picture of it from Wikipedia with 3-5 short points you write; use it when you explain "
                    "something, and set focus to the point you are talking about), 'article' (name = a topic; "
                    "shows the Wikipedia article; highlight = the sentence you read aloud), 'gallery' (name = a "
-                   "topic; up to four pictures of it). Use one picture, article or gallery window alone. "
+                   "topic; up to four pictures of it), 'map' (name = a person, e.g. 'Louise', several as 'Louise og Stig', "
+                   "or 'alle' for the whole family; a live map of where they are now, with address, battery, distance "
+                   "from home and the way they went the last hours; it follows them while it is open). "
+                   "Use one picture, article or gallery window alone. "
                    "go='back' shows what was on screen before, go='home' closes everything. "
                    "Leave windows and go out to only read what is shown, what was shown before and which "
                    "cameras exist.",
@@ -81,7 +154,7 @@ SCREEN_TOOL = {
             "kind": {"type": "string", "enum": list(KINDS), "description": "chat shows your conversation "
                      "with the user so far (when asked to show the conversation)"},
             "name": {"type": "string", "description": "Camera or device name; the title for a note; the topic "
-                                                      "for picture, article and gallery"},
+                                                      "for picture, article and gallery; the person(s) for map"},
             "text": {"type": "string", "description": "Only for note: the text to show"},
             "points": {"type": "array", "items": {"type": "string"},
                        "description": "Only for picture: 3-5 very short points (max 6 words each)"},
@@ -342,6 +415,16 @@ class TvCanvas:
                 page = dict(page, images=[{"src": page["image"], "caption": page["title"]}])
                 window["page"] = page
             return window, None
+        if kind == "map":
+            found, problem = find_people(self.hass, name)
+            if problem:
+                return None, dict(problem, asked=name)
+            names = [self.hass.states.get(e).name.split()[0] for e in found]
+            title = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " og " + names[-1]
+            window = {"kind": "map", "name": title, "entities": found,
+                      "extras": {e: device_extras(self.hass, e) for e in found}}
+            window["trails"] = {e: await self._trail(e) for e in found}
+            return window, None
         if kind == "note":
             text = str(wanted.get("text") or "").strip()[:NOTE_LENGTH]
             return {"kind": "note", "name": name[:60], "text": text}, None
@@ -366,6 +449,9 @@ class TvCanvas:
         if problems:
             return {"error": "Some windows could not be shown; nothing changed", "problems": problems}
         for window in chosen:
+            old_map = next((w for w in self.windows if w["kind"] == "map" and w["name"] == window["name"]), None)
+            if window["kind"] == "map" and old_map:
+                window["trails"] = old_map["trails"]
             old = next((w for w in self.windows if w.get("entity_id") and w.get("entity_id") == window.get("entity_id")), None)
             if window["kind"] == "value":
                 window["points"] = old["points"] if old else await self._curve(window["entity_id"])
@@ -497,11 +583,54 @@ class TvCanvas:
         points = [[s.last_updated.timestamp(), _number(value_of(s)[0])] for s in found.get(entity_id, [])]
         return [p for p in points if p[1] is not None][-MAX_POINTS:]
 
+    async def _trail(self, entity_id):
+        """Where someone went the last hours: [time, latitude, longitude], oldest first."""
+        try:
+            from homeassistant.components.recorder import get_instance, history
+
+            start = dt_util.utcnow() - timedelta(hours=MAP_HOURS)
+            found = await get_instance(self.hass).async_add_executor_job(
+                history.get_significant_states, self.hass, start, None, [entity_id], None, True, False, False, False)
+        except Exception:  # noqa: BLE001 - no trail is fine; the position still shows
+            return []
+        trail = []
+        for state in found.get(entity_id, []):
+            point = _position(state)
+            if point and (not trail or trail[-1][1:] != list(point)):
+                trail.append([state.last_updated.timestamp(), point[0], point[1]])
+        return trail[-MAP_TRAIL:]
+
+    def _place(self, window, entity_id):
+        """One person on a map window, as the TV shows it."""
+        state = self.hass.states.get(entity_id)
+        point = _position(state)
+        if point is None:
+            return None
+        attributes = state.attributes
+        where = {"home": "Hjemme", "not_home": ""}.get(state.state, state.state)
+        place = {"id": entity_id, "name": state.name.split()[0], "lat": point[0], "lon": point[1],
+                 "accuracy": attributes.get("gps_accuracy"), "where": where,
+                 "updated": state.last_updated.timestamp(), "since": state.last_changed.timestamp(),
+                 "trail": window.get("trails", {}).get(entity_id, [])}
+        extras = window.get("extras", {}).get(entity_id, {})
+        for key in ("address", "battery"):
+            extra = self.hass.states.get(extras[key]) if extras.get(key) else None
+            if extra is not None and extra.state not in ("unknown", "unavailable"):
+                place[key] = extra.state
+        home = _position(self.hass.states.get("zone.home"))
+        if home:
+            place["km_from_home"] = round(distance_km(home, point), 1)
+        return place
+
     def _watch(self):
         if self._unwatch:
             self._unwatch()
             self._unwatch = None
         watched = [w["entity_id"] for w in self.windows if w["kind"] == "value"]
+        for window in self.windows:
+            if window["kind"] == "map":
+                watched += window["entities"]
+                watched += [e for extras in window["extras"].values() for e in extras.values() if e]
         if not watched:
             return
 
@@ -512,6 +641,12 @@ class TvCanvas:
             for window in self.windows:
                 if window.get("entity_id") == event.data["entity_id"] and value is not None:
                     window["points"] = (window["points"] + [[dt_util.utcnow().timestamp(), value]])[-MAX_POINTS:]
+                if window["kind"] == "map" and event.data["entity_id"] in window["entities"]:
+                    point = _position(state)
+                    trail = window["trails"].setdefault(event.data["entity_id"], [])
+                    if point and (not trail or trail[-1][1:] != list(point)):
+                        trail.append([dt_util.utcnow().timestamp(), point[0], point[1]])
+                        del trail[:-MAP_TRAIL]
             async_dispatcher_send(self.hass, TV_SIGNAL)
 
         self._unwatch = async_track_state_change_event(self.hass, watched, changed)
@@ -609,6 +744,10 @@ class TvCanvas:
                 value, unit = value_of(self.hass.states.get(window["entity_id"]))
                 item.update(value=value if value is not None else "unavailable", unit=unit,
                             points=window.get("points", []))
+            elif window["kind"] == "map":
+                item["people"] = [p for p in (self._place(window, e) for e in window["entities"]) if p]
+                home = _position(self.hass.states.get("zone.home"))
+                item["home"] = list(home) if home else None
             elif window["kind"] in LOOKUP_KINDS:
                 item.update(page=window["page"], points=window.get("points", []), focus=window.get("focus"),
                             highlight=window.get("highlight", ""))

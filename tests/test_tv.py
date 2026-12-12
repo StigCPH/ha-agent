@@ -388,3 +388,32 @@ async def test_callers_are_shown_and_relayed_voice_reaches_tv_pages(monkeypatch)
     for _ in range(tv.AUDIO_QUEUE + 5):
         item.relay_audio("u1", 24000, "AAAA")
     assert queue.qsize() == tv.AUDIO_QUEUE
+
+
+@pytest.mark.asyncio
+async def test_map_window_finds_a_person_and_follows_her(monkeypatch):
+    item = make(monkeypatch)
+    item.hass.states._states += [
+        SimpleNamespace(entity_id="person.louise_granby_byriel", name="Louise Granby Byriel", state="not_home",
+                        attributes={"latitude": 54.9, "longitude": 23.9, "gps_accuracy": 12, "source": "device_tracker.lgb"},
+                        last_updated=SimpleNamespace(timestamp=lambda: 100.0),
+                        last_changed=SimpleNamespace(timestamp=lambda: 50.0)),
+        SimpleNamespace(entity_id="person.martin", name="Martin", state="unknown", attributes={}),
+        SimpleNamespace(entity_id="zone.home", name="Hjem", state="0", attributes={"latitude": 55.6, "longitude": 12.5}),
+    ]
+    monkeypatch.setattr(tv, "device_extras", lambda hass, e: {"address": None, "battery": None})
+
+    async def trail(entity_id):
+        return [[1.0, 54.8, 23.8]]
+
+    monkeypatch.setattr(item, "_trail", trail)
+    await item.set_windows([{"kind": "map", "name": "Louise"}])
+    window = item.snapshot(None)["windows"][0]
+    assert window["title"] == "Louise" and window["home"] == [55.6, 12.5]
+    person = window["people"][0]
+    assert (person["name"], person["lat"], person["trail"]) == ("Louise", 54.9, [[1.0, 54.8, 23.8]])
+    assert 700 < person["km_from_home"] < 800
+    result = await item.set_windows([{"kind": "map", "name": "Martin"}])
+    assert "does not know where" in result["problems"][0]["problem"]
+    result = await item.set_windows([{"kind": "map", "name": "alle"}])
+    assert item.windows[0]["entities"] == ["person.louise_granby_byriel"]

@@ -384,11 +384,19 @@ class JarvisCard extends HTMLElement {
         const bytes = new Uint8Array(count * 2);
         const view = new DataView(bytes.buffer);
         for (let i = 0; i < count; i++) {
-          const value = Math.max(-1, Math.min(1, input[Math.floor(i * step)]));
+          // Average the samples that become one (a simple low-pass), instead of dropping them: no harsh edges.
+          const from = Math.floor(i * step), to = Math.max(from + 1, Math.floor((i + 1) * step));
+          let sum = 0;
+          for (let j = from; j < to && j < input.length; j++) sum += input[j];
+          const value = Math.max(-1, Math.min(1, sum / (to - from)));
           loudest = Math.max(loudest, Math.abs(value));
           view.setInt16(i * 2, value * 32767, true);
         }
-        if (loudest < 0.003) return;  // silence: nothing to send
+        // Long silence: nothing to send. Short pauses between words are sent, so the TV keeps the rhythm.
+        if (loudest < 0.003) {
+          live.quietSince = live.quietSince || Date.now();
+          if (Date.now() - live.quietSince > 1000) return;
+        } else live.quietSince = 0;
         let text = "";
         for (let i = 0; i < bytes.length; i += 4096) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 4096));
         this._hass.connection.sendMessage({ type: "ha_agent/tv/audio", rate: RATE, pcm: btoa(text) });
