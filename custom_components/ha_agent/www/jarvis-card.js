@@ -902,3 +902,119 @@ if (!customElements.get("jarvis-card")) {
     description: "Animated orb for the HA conversation agent, with the latest question and answer.",
   });
 }
+
+// Your own instructions for Jarvis live: a multi-line box on the dashboard, saved with the button.
+// Config: optional title (default "Instrukser"), optional rows (default 8).
+class JarvisInstructionsCard extends HTMLElement {
+  setConfig(config) {
+    this.config = Object.assign({ title: "Instrukser", rows: 8 }, config || {});
+    if (this._box) this._head.textContent = this.config.title;
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (!this._box) this._build();
+    if (!this._loaded && !this._loading) this._load();
+  }
+
+  getCardSize() { return 4; }
+  getGridOptions() { return { columns: 12, rows: "auto" }; }
+
+  _build() {
+    const root = this.attachShadow({ mode: "open" });
+    root.innerHTML = `
+      <style>
+        ha-card { padding: 16px; }
+        .head { font-size: 16px; font-weight: 500; margin-bottom: 10px; }
+        textarea {
+          box-sizing: border-box; width: 100%; resize: vertical; min-height: 9em;
+          font: 14px/1.5 var(--paper-font-body1_-_font-family, inherit);
+          color: var(--primary-text-color); background: var(--input-fill-color, var(--secondary-background-color));
+          border: 1px solid var(--divider-color); border-radius: 8px; padding: 10px 12px; outline: none;
+        }
+        textarea:focus { border-color: var(--primary-color); }
+        .foot { display: flex; align-items: center; margin-top: 10px; }
+        .note { flex: 1; font-size: 12px; color: var(--secondary-text-color); }
+        .note.bad { color: var(--error-color); }
+        button {
+          border: 0; border-radius: 18px; padding: 8px 18px; font-size: 14px; font-weight: 500; font-family: inherit; cursor: pointer;
+          background: var(--primary-color); color: var(--text-primary-color, #fff);
+        }
+        button[disabled] { opacity: 0.4; cursor: default; }
+      </style>
+      <ha-card>
+        <div class="head"></div>
+        <textarea spellcheck="true" placeholder="Fx: Kald mig Stig. Svar kort. Start hver samtale med et sci-fi-citat."></textarea>
+        <div class="foot"><span class="note"></span><button disabled>Gem</button></div>
+      </ha-card>`;
+    this._head = root.querySelector(".head");
+    this._box = root.querySelector("textarea");
+    this._note = root.querySelector(".note");
+    this._button = root.querySelector("button");
+    this._head.textContent = this.config.title;
+    this._box.rows = this.config.rows;
+    this._box.disabled = true;
+    this._box.addEventListener("input", () => this._changed());
+    this._box.addEventListener("keydown", (event) => {
+      if (event.key === "s" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); this._save(); }
+    });
+    this._button.addEventListener("click", () => this._save());
+  }
+
+  async _load() {
+    this._loading = true;
+    try {
+      const result = await this._hass.callWS({ type: "ha_agent/instructions" });
+      this._saved = result.text || "";
+      this._max = result.max || 2000;
+      this._box.maxLength = this._max;
+      this._box.value = this._saved;
+      this._box.disabled = false;
+      this._loaded = true;
+      this._changed();
+    } catch (error) {
+      this._show("Kunne ikke hente instrukserne: " + (error.message || error.code || error), true);
+    } finally {
+      this._loading = false;
+    }
+  }
+
+  _changed() {
+    const dirty = this._box.value !== this._saved;
+    this._button.disabled = !dirty || this._saving;
+    this._show(`${this._box.value.length} / ${this._max} tegn` + (dirty ? " · ikke gemt" : " · gælder fra næste samtale"));
+  }
+
+  async _save() {
+    if (!this._loaded || this._saving || this._box.value === this._saved) return;
+    this._saving = true;
+    this._button.disabled = true;
+    try {
+      const result = await this._hass.callWS({ type: "ha_agent/instructions/save", text: this._box.value });
+      this._saved = result.text;
+      if (this._box.value.trim() === result.text) this._box.value = result.text;
+      this._saving = false;
+      this._changed();
+      this._show("Gemt ✓ · gælder fra næste samtale");
+    } catch (error) {
+      this._saving = false;
+      this._changed();
+      this._show("Ikke gemt: " + (error.message || error.code || error), true);
+    }
+  }
+
+  _show(text, bad) {
+    this._note.textContent = text;
+    this._note.className = bad ? "note bad" : "note";
+  }
+}
+
+if (!customElements.get("jarvis-instructions-card")) {
+  customElements.define("jarvis-instructions-card", JarvisInstructionsCard);
+  window.customCards = window.customCards || [];
+  window.customCards.push({
+    type: "jarvis-instructions-card",
+    name: "Jarvis instructions",
+    description: "Your own instructions for Jarvis live, in a multi-line box.",
+  });
+}

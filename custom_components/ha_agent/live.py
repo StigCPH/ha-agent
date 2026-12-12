@@ -26,7 +26,7 @@ LIVE_LOG_SIZE = 600
 LIVE_LOG_WARN = ("error", "stop", "tv_failed")
 
 from .auth import AuthenticationError
-from .const import CONF_LIVE_DEPLOYMENT, CONF_PROJECT, CONF_TMDB, DOMAIN
+from .const import CONF_INSTRUCTIONS, CONF_LIVE_DEPLOYMENT, CONF_PROJECT, CONF_TMDB, DOMAIN, INSTRUCTIONS_MAX
 from .readtools import READ_TOOL_NAMES, READ_TOOLS, run_read_tool
 from .tv import PRESENT_TOOL, SCREEN_TOOL, run_present_tool, run_screen_tool, with_thoughts
 
@@ -152,11 +152,14 @@ def _voice(runtime):
     return entity.current_option if entity else VOICE
 
 def _own_instructions(runtime):
-    """The long instructions from the integration's options (several lines), then the short dashboard field."""
+    """Your own instructions: those saved on the dashboard, else the older options field and short text entity."""
+    saved = getattr(runtime, "instructions", None)
+    if isinstance(saved, str):
+        return saved.strip()[:INSTRUCTIONS_MAX]
     entity = getattr(runtime, "live_instructions", None)
     short = (entity.native_value or "").strip() if entity else ""
     entry = getattr(runtime, "entry", None)
-    long = str((getattr(entry, "options", None) or {}).get("live_instructions_long") or "").strip()[:2000]
+    long = str((getattr(entry, "options", None) or {}).get(CONF_INSTRUCTIONS) or "").strip()[:INSTRUCTIONS_MAX]
     return "\n\n".join(part for part in (long, short) if part)
 
 def _greets(runtime):
@@ -181,6 +184,36 @@ def async_register(hass):
     websocket_api.async_register_command(hass, ws_report)
     websocket_api.async_register_command(hass, ws_log)
     websocket_api.async_register_command(hass, ws_log_read)
+    websocket_api.async_register_command(hass, ws_instructions)
+    websocket_api.async_register_command(hass, ws_instructions_save)
+
+@websocket_api.websocket_command({vol.Required("type"): "ha_agent/instructions"})
+@callback
+def ws_instructions(hass, connection, msg):
+    try:
+        runtime = _runtime(hass)
+    except HomeAssistantError as error:
+        connection.send_error(msg["id"], "unavailable", str(error))
+        return
+    connection.send_result(msg["id"], {"text": _own_instructions(runtime), "max": INSTRUCTIONS_MAX})
+
+@websocket_api.websocket_command({vol.Required("type"): "ha_agent/instructions/save", vol.Required("text"): str})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_instructions_save(hass, connection, msg):
+    """Saved in its own store: changing the integration's options would reload it and end a conversation."""
+    try:
+        runtime = _runtime(hass)
+    except HomeAssistantError as error:
+        connection.send_error(msg["id"], "unavailable", str(error))
+        return
+    text = msg["text"].replace("\r\n", "\n").strip()[:INSTRUCTIONS_MAX]
+    runtime.instructions = text
+    await runtime.instructions_store.async_save({"text": text})
+    short = getattr(runtime, "live_instructions", None)
+    if short and short.native_value:
+        await short.async_set_value("")  # now part of the saved text, so not added twice
+    connection.send_result(msg["id"], {"text": text, "max": INSTRUCTIONS_MAX})
 
 @websocket_api.websocket_command({vol.Required("type"): "ha_agent/live/session",
                                   vol.Optional("push_to_talk", default=False): bool})

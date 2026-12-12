@@ -1,3 +1,11 @@
+# v0.18.1
+
+- Instructions on the dashboard again, now with several lines: the new card `custom:jarvis-instructions-card`
+  is a multi-line box (up to 2000 characters) with a Save button (or Ctrl+S). It is saved on its own, so
+  saving does not restart the integration or end a conversation. It starts with what you had in the
+  options field and the short field; the short field is emptied on the first save, and the options field
+  is gone again.
+
 # v0.18.0
 
 - Map on the TV: "vis Louise på et kort" (or several people, or "alle") shows where they are on a dark

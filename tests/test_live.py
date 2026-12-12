@@ -103,3 +103,13 @@ def test_live_log_keeps_trimmed_entries_and_skips_junk():
                                   {"kind": "release"}, {"kind": "stop"}, {"kind": "start"}], "now")
     assert len(added) == 4 and [e["kind"] for e in log] == ["release", "stop", "start"]
     assert len(added[0]["detail"]) == 300 and added[1]["detail"] is None and added[0]["received"] == "now"
+
+def test_own_instructions_saved_on_the_dashboard_replace_the_older_fields():
+    from custom_components.ha_agent.live import _own_instructions
+    runtime = NS(instructions=None, live_instructions=NS(native_value="Kort"),
+                 entry=NS(options={"live_instructions_long": "Linje 1\nLinje 2"}))
+    assert _own_instructions(runtime) == "Linje 1\nLinje 2\n\nKort"
+    runtime.instructions = "  Kald mig Stig.\nSvar kort.  "
+    assert _own_instructions(runtime) == "Kald mig Stig.\nSvar kort."
+    runtime.instructions = ""
+    assert _own_instructions(runtime) == ""

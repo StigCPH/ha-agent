@@ -95,6 +95,9 @@ class Runtime:
         self.exchanges: list[dict[str, Any]] = []
         self.chats: list[dict[str, Any]] = []
         self.chat_store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.chats")
+        # Your own instructions for Jarvis live, edited on the dashboard; None until first saved there.
+        self.instructions: str | None = None
+        self.instructions_store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.instructions")
 
     def set_activity(self, **values):
         """What the conversation agent is doing now, for the Conversation sensor."""
@@ -114,6 +117,7 @@ class Runtime:
         self.attempts = saved.get("attempts", {})
         self.last_response = saved.get("last_response", {})
         self.chats = (await self.chat_store.async_load() or {}).get("chats", [])
+        self.instructions = (await self.instructions_store.async_load() or {}).get("text")
         if self.chats and self.chats[-1]["exchanges"]:
             self.exchanges = list(self.chats[-1]["exchanges"])
 
