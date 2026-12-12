@@ -1,3 +1,8 @@
+# v0.16.1
+
+- TV: what Jarvis says sits at the bottom with room for the TV's edge; a long sentence grows
+  upwards instead of being cut off at the bottom.
+
 # v0.16.0
 
 - Thought bubbles on the TV: while Jarvis looks things up (Wikipedia, pictures for a presentation,

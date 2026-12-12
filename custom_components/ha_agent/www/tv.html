@@ -42,12 +42,13 @@
   #stage.busy #orb { top: auto; right: auto; left: 2.5vw; bottom: 2vh; width: 14vh; height: 14vh; }
 
   /* What Jarvis says, under everything */
-  #bar { position: absolute; left: 0; right: 0; bottom: 0; height: 18vh; display: none; padding: 3vh 4vw 0 calc(14vh + 4.5vw);
+  /* Anchored to the bottom with room for the TV's overscan, so a long sentence never pushes it off screen. */
+  #bar { position: absolute; left: 0; right: 0; bottom: 3.5vh; display: none; padding: 0 4vw 0 calc(14vh + 4.5vw);
     box-sizing: border-box; }
   #stage.busy #bar { display: block; }
   #status { font-size: 1.3vh; color: #5fd4ff; margin-bottom: 1vh; }
   #status.listening { color: #3ee0a8; } #status.thinking { color: #a78bfa; } #status.speaking { color: #ffb547; }
-  #subtitle { font-size: 3.1vh; font-weight: 300; line-height: 1.35; max-height: 8.4vh; overflow: hidden; }
+  #subtitle { font-size: 2.8vh; font-weight: 300; line-height: 1.32; max-height: 7.4vh; overflow: hidden; }
   #chapters { display: none; margin-top: 1.4vh; }
   #stage.presenting #chapters { display: block; }
   #chapters .line { height: 2px; background: rgba(95, 212, 255, 0.15); margin-bottom: 1.2vh; }
