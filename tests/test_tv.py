@@ -495,3 +495,19 @@ def test_windows_close_when_the_talk_moves_on(monkeypatch):
     assert item.windows  # Jarvis used the screen himself this time
     turn("Hvad er klokken?", "Den er kvart over tolv.")
     assert item.windows == [] and item.history[-1][0]["name"] == "Louise"
+
+
+def test_an_older_presentation_steps_aside_when_jarvis_looks_up_something_new(monkeypatch):
+    item = make(monkeypatch)
+    item.windows = []
+    item.presentation = {"title": "Vejret i dag", "chapters": [{"title": "Tåge"}], "started": "2000-01-01T00:00:00+00:00"}
+    item.looking_up()
+    assert item.presentation  # no question going on: nothing changes
+    item._turn = None
+    item.follow_activity({"live": "thinking", "question": "Nej, indendørs klimaet"})
+    item.looking_up()
+    assert item.presentation is None
+    # A presentation made for this question stays while he looks more up.
+    item.presentation = {"title": "Indeklima", "chapters": [], "started": "2999-01-01T00:00:00+00:00"}
+    item.looking_up()
+    assert item.presentation

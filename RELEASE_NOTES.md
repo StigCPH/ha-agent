@@ -1,3 +1,12 @@
+# v0.18.4
+
+- A presentation from an earlier question is cleared as soon as Jarvis starts looking something up for a
+  new question, and also when the talk moves on to something else.
+- While Jarvis thinks, the TV stays on the thinking view, also over windows and presentations, so you
+  follow along there.
+- Long sentences under a presentation are shown a piece at a time, following his voice, instead of being
+  cut off after two lines; outside presentations the end of a long answer is shown.
+
 # v0.18.3
 
 - One conversation going on: the one on the TV is the one Jarvis is in. A new live session within half an

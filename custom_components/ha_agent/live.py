@@ -333,6 +333,9 @@ async def _run_live_tool(hass, connection, msg):
     if msg["name"] == PRESENT_TOOL["name"] and api is not None:
         tmdb_key = _settings(_runtime(hass)).get(CONF_TMDB) or None
         return await run_present_tool(hass, msg["arguments"], tmdb_key)
+    canvas = hass.data.get(f"{DOMAIN}_tv")
+    if canvas is not None and msg["name"] not in (ALIAS_TOOL["name"], SCREEN_TOOL["name"], PRESENT_TOOL["name"]):
+        canvas.looking_up()  # working on something new: an older presentation steps aside
     if msg["name"] in READ_TOOL_NAMES and api is not None:
         return await run_read_tool(
             hass, msg["name"], msg["arguments"], find_for_reading,

@@ -643,6 +643,36 @@
       <div class="what">${esc(item.detail || item.where)}</div><div class="where">${esc(item.where)}</div></div>`).join("");
   }
 
+  // The subtitle has room for two lines: a longer sentence is shown a piece at a time, the piece his voice is at.
+  const PIECE = 130;
+  function piece(sentence, at) {
+    const text = sentence.trim();
+    if (text.length <= PIECE) return text;
+    const pieces = [];
+    let rest = text;
+    while (rest.length > PIECE) {
+      let cut = Math.max(rest.lastIndexOf(", ", PIECE), rest.lastIndexOf(" – ", PIECE));
+      if (cut < PIECE * 0.5) cut = rest.lastIndexOf(" ", PIECE);
+      if (cut <= 0) cut = PIECE;
+      pieces.push(rest.slice(0, cut + 1).trim());
+      rest = rest.slice(cut + 1).trim();
+    }
+    if (rest) pieces.push(rest);
+    let count = 0;
+    for (let i = 0; i < pieces.length; i++) {
+      count += pieces[i].length + 1;
+      if (at < count) return (i ? "… " : "") + pieces[i] + (i < pieces.length - 1 ? " …" : "");
+    }
+    return "… " + pieces[pieces.length - 1];
+  }
+  function tail(text) {
+    // Outside a presentation: the newest words, so the end of a long answer is not cut away.
+    const t = (text || "").trim();
+    if (t.length <= PIECE * 1.6) return t;
+    const from = t.indexOf(" ", t.length - PIECE * 1.6);
+    return "… " + t.slice(from < 0 ? t.length - PIECE * 1.6 : from + 1);
+  }
+
   const STATUS = { listening: "Lytter", thinking: "Tænker", speaking: "Taler", idle: "Venter" };
   function showStatus(conversation) {
     const attributes = conversation.attributes || {};
@@ -650,10 +680,12 @@
     const status = document.getElementById("status");
     status.textContent = STATUS[live] || STATUS.idle;
     status.className = `mono ${live}`;
+    // While Jarvis works out an answer, the thinking view stays; an open presentation waits behind it.
+    if (live === "thinking" && (pres || open.size)) setPondering(true);
     if (pres && live === "speaking") return;  // follow() shows the sentence his voice is at
     if (pres && live === "idle") { document.getElementById("subtitle").textContent = ""; return; }
     const said = live === "listening" || live === "thinking" ? attributes.question : attributes.answer;
-    document.getElementById("subtitle").textContent = said ? (live === "listening" ? `“${said}”` : said) : "";
+    document.getElementById("subtitle").textContent = said ? (live === "listening" ? `“${said}”` : tail(said)) : "";
   }
 
   // --- Presentations: the TV follows Jarvis' voice through the plan he sent ---
@@ -825,7 +857,8 @@
       const before = pres.heard.slice(0, at);
       const start = Math.max(before.lastIndexOf(". "), before.lastIndexOf("! "), before.lastIndexOf("? ")) + 1;
       const rest = pres.heard.slice(at).search(/[.!?](\s|$)/);
-      const sentence = pres.heard.slice(start, rest < 0 ? pres.heard.length : at + rest + 1).trim();
+      const end = rest < 0 ? pres.heard.length : at + rest + 1;
+      const sentence = piece(pres.heard.slice(start, end), at - start);
       const subtitle = document.getElementById("subtitle");
       if (subtitle.textContent !== sentence) subtitle.textContent = sentence;
     }
@@ -966,13 +999,15 @@
     }
     while (thoughtsShown.length > 3) retireThought(thoughtsShown[0], false);
     // Long enough: during a presentation the chapters wait at most 5 s, otherwise 12 s.
-    const tooLong = pondering && now - ponderedSince > (pres ? 5000 : 12000);
+    const thinking = ((lastConversation.attributes || {}).live || lastConversation.state) === "thinking";
+    const tooLong = pondering && !thinking && now - ponderedSince > (pres ? 5000 : 12000);
     if (tooLong) thoughtQueue = [];
     const finished = thoughtsShown.filter((s) => tooLong || (s.doneAt && now - s.doneAt > 1800 && now - s.at > 2500));
     const last = !thoughtQueue.length && finished.length === thoughtsShown.length;
     finished.forEach((s) => retireThought(s, last));
-    if (pondering && !thoughtsShown.length && !thoughtQueue.length) setTimeout(() => {
-      if (!thoughtsShown.length && !thoughtQueue.length) setPondering(false);
+    if (pondering && !thinking && !thoughtsShown.length && !thoughtQueue.length) setTimeout(() => {
+      const still = ((lastConversation.attributes || {}).live || lastConversation.state) === "thinking";
+      if (!still && !thoughtsShown.length && !thoughtQueue.length) setPondering(false);
     }, 500);
   }, 250);
 

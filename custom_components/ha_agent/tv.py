@@ -514,9 +514,18 @@ class TvCanvas:
                 or activity.get("live", "idle") != "idle"):
             return
         turn["done"] = True
-        if not self.windows or self.presentation or (self.screen_used_at and self.screen_used_at >= turn["started"]):
+        if self.screen_used_at and self.screen_used_at >= turn["started"]:
             return
-        if windows_related(question + " " + answer, self.windows):
+        text = question + " " + answer
+        presentation = getattr(self, "presentation", None)
+        if presentation:
+            shown = [{"kind": "note", "name": presentation.get("title")}] + [
+                {"kind": "note", "name": c.get("title")} for c in presentation.get("chapters", [])]
+            if not windows_related(text, shown):
+                self.presentation = None
+                async_dispatcher_send(self.hass, TV_SIGNAL)
+            return
+        if not self.windows or windows_related(text, self.windows):
             return
         self._remember()
         self.windows = []
@@ -633,7 +642,7 @@ class TvCanvas:
 
     def present(self, plan, tmdb_key=None):
         """Show a new presentation at once; its pictures are looked up in the background."""
-        self.presentation = dict(plan, id=uuid.uuid4().hex[:12], jump=None)
+        self.presentation = dict(plan, id=uuid.uuid4().hex[:12], jump=None, started=dt_util.utcnow().isoformat())
         for chapter in self.presentation["chapters"]:
             chapter["loading"] = bool(chapter["search"])
         async_dispatcher_send(self.hass, TV_SIGNAL)
@@ -683,6 +692,18 @@ class TvCanvas:
         self.presentation["jump"] = {"to": chapter - 1, "seq": seq}
         async_dispatcher_send(self.hass, TV_SIGNAL)
         return {"showing_chapter": chapter, "title": self.presentation["chapters"][chapter - 1]["title"]}
+
+    def looking_up(self):
+        """Jarvis looks something up for a new question: a presentation from an earlier question is cleared
+        at once, so the thinking view, not the old slides, is on while he works."""
+        presentation, turn = getattr(self, "presentation", None), getattr(self, "_turn", None)
+        if not presentation or not turn or turn.get("done"):
+            return
+        started = presentation.get("started")
+        if started and started >= turn["started"].isoformat():
+            return
+        self.presentation = None
+        async_dispatcher_send(self.hass, TV_SIGNAL)
 
     def stop_presenting(self):
         self.presentation = None
