@@ -11,7 +11,8 @@ import probatio
 
 from .auth import AuthenticationError
 from .client import ProviderError
-from .const import DOMAIN
+from .const import CONF_FINANCE, DOMAIN
+from .finance import FINANCE_TOOL, FINANCE_TOOL_NAME, run_finance_tool, valid_database
 from .entity import HAEntity
 
 _LOGGER = logging.getLogger(__name__)
@@ -91,6 +92,12 @@ class HAConversation(HAEntity, conversation.ConversationEntity):
         except conversation.ConverseError as error:
             return error.as_conversation_result()
         tools = format_tools(chat_log.llm_api)
+        # The finance tool is this integration's own, so Home Assistant must not run it: its calls are marked
+        # external and answered here.
+        finance_database = valid_database(self.entry.options.get(CONF_FINANCE))
+        if finance_database:
+            tools = [*tools, {**FINANCE_TOOL, "strict": False}]
+        used_finance = False
         response = intent.IntentResponse(language=user_input.language)
         text = ""
         question = getattr(user_input, "text", None)
@@ -99,7 +106,8 @@ class HAConversation(HAEntity, conversation.ConversationEntity):
         try:
             for _round in range(MAX_TOOL_ROUNDS):
                 reply = await self.runtime.client.respond(to_input(chat_log.content, user_input.language), tools)
-                calls = [llm.ToolInput(id=c["id"], tool_name=c["name"], tool_args=c["arguments"])
+                calls = [llm.ToolInput(id=c["id"], tool_name=c["name"], tool_args=c["arguments"],
+                                       external=c["name"] == FINANCE_TOOL_NAME)
                          for c in reply["calls"]]
                 text = reply["text"]
                 async for _result in chat_log.async_add_assistant_content(conversation.AssistantContent(
@@ -107,16 +115,28 @@ class HAConversation(HAEntity, conversation.ConversationEntity):
                     native=reply["reasoning"] or None,
                 )):
                     pass
+                for call in calls:
+                    if call.external:
+                        used_finance = True
+                        chat_log.async_add_assistant_content_without_tools(conversation.ToolResultContent(
+                            agent_id=self.entity_id, tool_call_id=call.id, tool_name=call.tool_name,
+                            tool_result=await run_finance_tool(self.hass, finance_database,
+                                                               json.dumps(call.tool_args))))
                 if not calls:
                     break
             else:
                 raise ProviderError("The agent used too many tool rounds; stopped")
-            spoken_in = await self._speak_elsewhere(text, user_input)
+            # An answer about the finances stays in the chat: never on a speaker.
+            spoken_in = None if used_finance else await self._speak_elsewhere(text, user_input)
             response.async_set_speech(self._played_note(spoken_in, user_input) if spoken_in else text)
         except (AuthenticationError, ProviderError, ValueError) as error:
             text = str(error)
             response.async_set_error(intent.IntentResponseErrorCode.UNKNOWN, text)
-        self._activity(state="idle", question=question, answer=text, speaker=spoken_in,
+        if used_finance:  # nor in the Conversation sensor, its history or the conversations on the TV
+            question, shown = "Økonomi", "Svaret står kun i chatten."
+        else:
+            shown = text
+        self._activity(state="idle", question=question, answer=shown, speaker=spoken_in,
                        answered_at=dt_util.utcnow().isoformat())
         return conversation.ConversationResult(
             response=response, conversation_id=chat_log.conversation_id,

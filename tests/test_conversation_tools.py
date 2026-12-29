@@ -200,3 +200,57 @@ async def test_reply_is_announced_at_the_chosen_volume(monkeypatch):
     user_input = NS(language="da", extra_system_prompt=None, as_llm_context=lambda domain: NS(domain=domain))
     await conversation._async_handle_message(user_input, FakeChatLog([]))
     assert services.calls[0][2]["extra"] == {"volume": 0.85}
+
+
+class ExternalChatLog(FakeChatLog):
+    """Like Home Assistant's chat log: an external tool call is not run, its result is added by the agent."""
+
+    async def async_add_assistant_content(self, content):
+        self.content.append(content)
+        for tool_input in content.tool_calls or []:
+            if tool_input.external:
+                continue
+            self.executed.append(tool_input.tool_name)
+            result = NS(role="tool_result", tool_call_id=tool_input.id, tool_result={"success": True})
+            self.content.append(result)
+            yield result
+
+    def async_add_assistant_content_without_tools(self, content):
+        self.content.append(content)
+
+@pytest.mark.asyncio
+async def test_finance_tool_is_answered_by_the_agent_and_its_answer_stays_in_the_chat(monkeypatch):
+    from custom_components.ha_agent import conversation as module
+
+    asked = []
+    async def fake_finance(hass, database, arguments):
+        asked.append((database, arguments))
+        return {"postings": 2, "total": -300}
+    monkeypatch.setattr(module, "run_finance_tool", fake_finance)
+    client = FakeClient([completed(call(name="JarvisFinance", args='{"show": "totals"}')), completed(say("I brugte 300 kr."))])
+    agent = entity(client, {"finance_database": "money"})
+    agent.hass = None
+    seen, spoken = [], []
+    agent.runtime.set_activity = lambda **values: seen.append(values)
+    async def speak(text, user_input):
+        spoken.append(text)
+        return "Stue"
+    agent._speak_elsewhere = speak
+    chat_log = ExternalChatLog([])
+    result = await agent._async_handle_message(NS(text="Hvad brugte vi?", language="da", extra_system_prompt=None,
+                                                  as_llm_context=lambda domain: None), chat_log)
+    assert asked == [("money", '{"show": "totals"}')] and chat_log.executed == []
+    assert [t["name"] for t in client.requests[0][1]] == ["JarvisFinance"]
+    outputs = [i for i in client.requests[1][0] if i["type"] == "function_call_output"]
+    assert outputs[0]["call_id"] == "call_1" and "-300" in outputs[0]["output"]
+    assert result.response.speech["plain"]["speech"] == "I brugte 300 kr."
+    assert spoken == [] and seen[-1]["question"] == "Økonomi" and "300" not in seen[-1]["answer"]
+
+@pytest.mark.asyncio
+async def test_without_a_finance_database_the_tool_is_not_offered():
+    client = FakeClient([completed(say("Hej"))])
+    agent = entity(client, {})
+    agent.hass = None
+    await agent._async_handle_message(NS(text="Hej", language="da", extra_system_prompt=None,
+                                         as_llm_context=lambda domain: None), FakeChatLog([]))
+    assert client.requests[0][1] == []

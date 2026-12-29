@@ -1,3 +1,11 @@
+# v0.21.0
+
+- The finance tool is also offered in the written conversation (Assist), so a review of the household's
+  finances can be asked for in text. The agent answers that tool itself; Home Assistant's Assist tools work as
+  before beside it.
+- An answer that used the finance tool stays in the chat: it is not played on the reply speaker, and the
+  Conversation sensor and the conversations on the TV only show that it was about the finances.
+
 # v0.20.0
 
 - Jarvis live can read the household's finances when the option **Finance database** names a database on the
