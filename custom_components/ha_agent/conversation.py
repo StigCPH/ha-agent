@@ -61,8 +61,10 @@ def to_input(content, language):
                   "content": "Respond in the user's language: " + (language or "da")})
     for c in rest:
         if c.role == "tool_result":
+            # Home Assistant's own record holds the data in `result`; `tool_result` is its older name.
+            data = c.result.data if getattr(c, "result", None) is not None else c.tool_result
             items.append({"type": "function_call_output", "call_id": c.tool_call_id,
-                          "output": json.dumps(c.tool_result, ensure_ascii=False, default=str)})
+                          "output": json.dumps(data, ensure_ascii=False, default=str)})
             continue
         if c.role == "assistant" and c.tool_calls and isinstance(c.native, list):
             items.extend(c.native)
@@ -120,8 +122,8 @@ class HAConversation(HAEntity, conversation.ConversationEntity):
                         used_finance = True
                         chat_log.async_add_assistant_content_without_tools(conversation.ToolResultContent(
                             agent_id=self.entity_id, tool_call_id=call.id, tool_name=call.tool_name,
-                            tool_result=await run_finance_tool(self.hass, finance_database,
-                                                               json.dumps(call.tool_args))))
+                            result=llm.ToolResult(data=await run_finance_tool(
+                                self.hass, finance_database, json.dumps(call.tool_args)))))
                 if not calls:
                     break
             else:
