@@ -26,7 +26,9 @@ LIVE_LOG_SIZE = 600
 LIVE_LOG_WARN = ("error", "stop", "tv_failed")
 
 from .auth import AuthenticationError
-from .const import CONF_INSTRUCTIONS, CONF_LIVE_DEPLOYMENT, CONF_PROJECT, CONF_TMDB, DOMAIN, INSTRUCTIONS_MAX
+from .const import (CONF_FINANCE, CONF_INSTRUCTIONS, CONF_LIVE_DEPLOYMENT, CONF_PROJECT, CONF_TMDB, DOMAIN,
+                    INSTRUCTIONS_MAX)
+from .finance import FINANCE_TOOL, FINANCE_TOOL_NAME, run_finance_tool, valid_database
 from .runtime import current_chat
 from .readtools import READ_TOOL_NAMES, READ_TOOLS, run_read_tool
 from .tv import PRESENT_TOOL, SCREEN_TOOL, run_present_tool, run_screen_tool, with_thoughts
@@ -270,6 +272,8 @@ async def ws_session(hass, connection, msg):
         base = realtime_base(settings[CONF_PROJECT])
         api = await _api(hass, runtime, connection, msg)
         tools = [*realtime_tools(api), ALIAS_TOOL, *READ_TOOLS, SCREEN_TOOL, PRESENT_TOOL] if api else []
+        if api and valid_database(settings.get(CONF_FINANCE)):
+            tools.append(FINANCE_TOOL)
         instructions = INSTRUCTIONS.format(now=dt_util.now().strftime("%A %d. %B %Y kl. %H:%M"))
         own = _own_instructions(runtime)
         if own:
@@ -341,6 +345,8 @@ async def _run_live_tool(hass, connection, msg):
     canvas = hass.data.get(f"{DOMAIN}_tv")
     if canvas is not None and msg["name"] not in (ALIAS_TOOL["name"], SCREEN_TOOL["name"], PRESENT_TOOL["name"]):
         canvas.looking_up()  # working on something new: an older presentation steps aside
+    if msg["name"] == FINANCE_TOOL_NAME and api is not None:
+        return await run_finance_tool(hass, _settings(_runtime(hass)).get(CONF_FINANCE), msg["arguments"])
     if msg["name"] in READ_TOOL_NAMES and api is not None:
         return await run_read_tool(
             hass, msg["name"], msg["arguments"], find_for_reading,

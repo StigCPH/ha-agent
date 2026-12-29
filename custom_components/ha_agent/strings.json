@@ -54,7 +54,8 @@
           "auto_analyze": "Analyze when the source changes",
           "llm_hass_api": "Control Home Assistant",
           "live_deployment": "Realtime deployment for Jarvis live (empty = off)",
-          "tmdb_api_key": "TMDB API key or read access token (pictures of films and series on the TV)"
+          "tmdb_api_key": "TMDB API key or read access token (pictures of films and series on the TV)",
+          "finance_database": "Finance database for Jarvis live (empty = off). Read on the recorder's connection through its jarvis_* views"
         }
       }
     }

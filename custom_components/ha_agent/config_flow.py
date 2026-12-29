@@ -31,6 +31,7 @@ def schema(defaults=None, connection=True, apis=None):
         fields[vol.Optional(CONF_LIVE_DEPLOYMENT, default=defaults.get(CONF_LIVE_DEPLOYMENT, ""))] = str
         fields[vol.Optional(CONF_TMDB, default=defaults.get(CONF_TMDB, ""))] = selector.TextSelector(
             selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD))
+        fields[vol.Optional(CONF_FINANCE, default=defaults.get(CONF_FINANCE, ""))] = str
     if apis is not None:
         valid = {api["value"] for api in apis}
         chosen = [api for api in defaults.get(CONF_LLM_HASS_API) or [] if api in valid]

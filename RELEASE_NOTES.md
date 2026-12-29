@@ -1,3 +1,13 @@
+# v0.20.0
+
+- Jarvis live can read the household's finances when the option **Finance database** names a database on the
+  recorder's connection. The new read-only tool `JarvisFinance` reads only that database's `jarvis_*` views
+  (postings, categories, recurring expenses, accounts, month-end balances), so the owner of the database
+  decides what Jarvis may see, for instance with names and account numbers taken out. It gives totals by
+  month, category, shop, account or weekday, the single postings behind them, budget, fixed expenses and
+  balances. It writes nothing.
+- The thought bubble on the TV only says that Jarvis looks at the finances, not what was asked.
+
 # v0.19.0
 
 - Talking to Jarvis on the TV is a conversation now: tap the orb once and just talk, no holding. Azure

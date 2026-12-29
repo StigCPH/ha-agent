@@ -264,6 +264,8 @@ def tool_thoughts(name, arguments):
     if name == "JarvisAutomations":
         search = _text(arguments.get("search"), 40)
         return [("Automationer", "Gennemgår automationerne" + (f" om {search}" if search else ""), "Home Assistant")]
+    if name == "JarvisFinance":
+        return [("Økonomi", "Ser på økonomien", "Home Assistant")]  # never what was asked: the TV is in the living room
     if name == "GetLiveContext":
         return [("Huset", "Tjekker hvordan huset står til lige nu", "Home Assistant")]
     return []

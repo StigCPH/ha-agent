@@ -14,6 +14,7 @@ CONF_ATTRIBUTE = "source_attribute"
 CONF_AUTO = "auto_analyze"
 CONF_LIVE_DEPLOYMENT = "live_deployment"
 CONF_TMDB = "tmdb_api_key"
+CONF_FINANCE = "finance_database"
 CONF_INSTRUCTIONS = "live_instructions_long"
 INSTRUCTIONS_MAX = 2000
 SIGNAL = "ha_agent_preview_updated"
